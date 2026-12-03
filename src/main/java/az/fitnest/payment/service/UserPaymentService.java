@@ -45,6 +45,8 @@ public class UserPaymentService {
     private BobIntegrationService bobIntegrationService;
     @Autowired(required = false)
     private BnplIntegrationService bnplIntegrationService;
+    @Autowired(required = false)
+    private KapitalIntegrationService kapitalIntegrationService;
     @Autowired
     private MessageSource messageSource;
 
@@ -267,6 +269,8 @@ public class UserPaymentService {
             boolean isBob = "BOB".equalsIgnoreCase(payment.getProvider())
                     || "BANK_OF_BAKU".equalsIgnoreCase(payment.getProvider())
                     || (payment.getType() != null && payment.getType().startsWith("BOB"));
+            boolean isKapital = "KAPITAL".equalsIgnoreCase(payment.getProvider())
+                    || (payment.getType() != null && payment.getType().startsWith("KAPITAL"));
             if (isBnpl && bnplIntegrationService != null) {
                 log.info("[StatusSync] Actively querying ABB BNPL status for id: {}", lookupId);
                 bnplIntegrationService.refreshStatus(lookupId);
@@ -276,6 +280,12 @@ public class UserPaymentService {
             } else if (isBob && bobIntegrationService != null) {
                 log.info("[StatusSync] Actively querying BOB status for orderId: {}", lookupId);
                 bobIntegrationService.checkPaymentStatus(lookupId);
+            } else if (isKapital && kapitalIntegrationService != null) {
+                String kapitalOrderId = payment.getProviderOrderId() != null && !payment.getProviderOrderId().isBlank()
+                        ? payment.getProviderOrderId()
+                        : lookupId;
+                log.info("[StatusSync] Actively querying Kapital status for providerOrderId: {}", kapitalOrderId);
+                kapitalIntegrationService.checkPaymentStatus(kapitalOrderId);
             } else {
                 log.info("[StatusSync] Actively querying Epoint status for id: {}", lookupId);
                 integrationService.getStatus(lookupId);
@@ -399,13 +409,17 @@ public class UserPaymentService {
                 String prov = p.getProvider();
                 boolean isBob = "BOB".equalsIgnoreCase(prov) || "BANK_OF_BAKU".equalsIgnoreCase(prov)
                         || (t != null && t.toUpperCase().contains("BOB"));
-                return isBob || (t != null && (
+                boolean isKapital = "KAPITAL".equalsIgnoreCase(prov)
+                        || (t != null && t.toUpperCase().contains("KAPITAL"));
+                return isBob || isKapital || (t != null && (
                     "PAYMENT".equalsIgnoreCase(t)
                     || "WIDGET_PAYMENT".equalsIgnoreCase(t)
                     || "ABB_PAYMENT".equalsIgnoreCase(t)
                     || "ABB_INSTALLMENT".equalsIgnoreCase(t)
                     || "BOB_PAYMENT".equalsIgnoreCase(t)
                     || "BOB_INSTALLMENT".equalsIgnoreCase(t)
+                    || "KAPITAL_PAYMENT".equalsIgnoreCase(t)
+                    || "KAPITAL_INSTALLMENT".equalsIgnoreCase(t)
                     || "GOOGLE_PAY".equalsIgnoreCase(t)
                     || "APPLE_PAY".equalsIgnoreCase(t)
                 ));
