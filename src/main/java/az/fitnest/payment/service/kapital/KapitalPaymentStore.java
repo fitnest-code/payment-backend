@@ -4,6 +4,7 @@ import az.fitnest.payment.client.kapital.KapitalOrderResponse;
 import az.fitnest.payment.event.PaymentOutboxService;
 import az.fitnest.payment.model.entity.Payment;
 import az.fitnest.payment.repository.PaymentRepository;
+import az.fitnest.payment.util.CardMaskUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -173,6 +174,14 @@ public class KapitalPaymentStore {
         String approval = order.getApprovalCode();
         if (approval != null && !approval.isBlank()) {
             payment.setCode(truncate(approval, 32));
+        }
+        String displayName = order.getCardDisplayName();
+        if (displayName != null && !displayName.isBlank()) {
+            payment.setCardMask(CardMaskUtil.toLast4(displayName));
+        }
+        String brand = order.getCardBrand();
+        if (brand != null && !brand.isBlank() && (payment.getCardName() == null || payment.getCardName().isBlank())) {
+            payment.setCardName(brand);
         }
     }
 

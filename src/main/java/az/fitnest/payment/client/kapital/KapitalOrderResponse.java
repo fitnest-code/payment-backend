@@ -34,6 +34,25 @@ public class KapitalOrderResponse {
         return findFirst(order, "approvalCode");
     }
 
+    /** Masked PAN as returned by the bank (e.g. srcToken.displayName). */
+    public String getCardDisplayName() {
+        Object srcToken = order == null ? null : order.get("srcToken");
+        String v = findFirst(srcToken, "displayName");
+        if (v != null && !v.isBlank()) return v;
+        for (String key : new String[]{"pan", "maskedPan", "cardMask", "cardNumber"}) {
+            v = findFirst(order, key);
+            if (v != null && !v.isBlank()) return v;
+        }
+        return null;
+    }
+
+    public String getCardBrand() {
+        Object srcToken = order == null ? null : order.get("srcToken");
+        String v = findFirst(srcToken, "brand");
+        if (v != null && !v.isBlank()) return v;
+        return null;
+    }
+
     /** First non-blank string value of {@code key} anywhere in the tree (depth-first). */
     static String findFirst(Object node, String key) {
         if (node instanceof Map<?, ?> map) {
