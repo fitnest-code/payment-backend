@@ -476,6 +476,13 @@ public class PaymentGrpcService extends PaymentServiceGrpc.PaymentServiceImplBas
         if (payment.getInstallmentMonths() != null && payment.getInstallmentMonths() > 0) {
             return "INSTALLMENT_CARD";
         }
+        // ABB/BOB (and some Epoint rows) persist the installment flag in type, not months.
+        String type = payment.getType() == null
+                ? ""
+                : payment.getType().trim().toUpperCase(java.util.Locale.ROOT);
+        if (type.contains("INSTALLMENT")) {
+            return "INSTALLMENT_CARD";
+        }
         return "DEBIT_CARD";
     }
 

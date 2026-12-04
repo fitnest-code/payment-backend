@@ -32,8 +32,9 @@ class PaymentMethodMappingTest {
         assertEquals("DEBIT_CARD", PaymentGrpcService.toPaymentMethod(payment("KAPITAL", null, "KAPITAL_PAYMENT")));
         assertEquals("DEBIT_CARD", PaymentGrpcService.toPaymentMethod(payment("EPOINT", 0, "PAYMENT")));
         assertEquals("INSTALLMENT_CARD", PaymentGrpcService.toPaymentMethod(payment("KAPITAL", 6, "KAPITAL_INSTALLMENT")));
-        assertEquals("INSTALLMENT_CARD", PaymentGrpcService.toPaymentMethod(payment("ABB", 3, "ABB_INSTALLMENT")));
-        assertEquals("INSTALLMENT_CARD", PaymentGrpcService.toPaymentMethod(payment("BOB", 12, "BOB_INSTALLMENT")));
+        // ABB/BOB installment rows may not persist installment_months; the type still carries it.
+        assertEquals("INSTALLMENT_CARD", PaymentGrpcService.toPaymentMethod(payment("ABB", null, "ABB_INSTALLMENT")));
+        assertEquals("INSTALLMENT_CARD", PaymentGrpcService.toPaymentMethod(payment("BOB", null, "BOB_INSTALLMENT")));
     }
 
     @Test
