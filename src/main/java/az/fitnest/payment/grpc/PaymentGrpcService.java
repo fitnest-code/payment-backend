@@ -437,12 +437,13 @@ public class PaymentGrpcService extends PaymentServiceGrpc.PaymentServiceImplBas
                 if (userId == null || resolved.contains(userId)) {
                     continue;
                 }
+                // Only the user's latest SUCCESS payment is considered. Older rows are not
+                // scanned, so a past BNPL purchase cannot resurface after a newer card payment.
+                resolved.add(userId);
                 String method = toPaymentMethod(payment);
                 if (method == null) {
-                    // Coin-only checkout: keep looking for the user's latest card/BNPL payment.
                     continue;
                 }
-                resolved.add(userId);
                 response.addPayments(LatestSuccessfulPayment.newBuilder()
                         .setUserId(userId)
                         .setPaymentMethod(method)
@@ -460,6 +461,10 @@ public class PaymentGrpcService extends PaymentServiceGrpc.PaymentServiceImplBas
         }
     }
 
+    /**
+     * The admin list only tracks the two special rails. Regular card, installment, coin
+     * and other providers deliberately map to {@code null}.
+     */
     static String toPaymentMethod(az.fitnest.payment.model.entity.Payment payment) {
         String provider = payment.getProvider() == null
                 ? ""
@@ -470,20 +475,7 @@ public class PaymentGrpcService extends PaymentServiceGrpc.PaymentServiceImplBas
         if ("KAPITAL_BOL_ODE".equals(provider) || "BIRBANK_BOL_ODE".equals(provider)) {
             return "BIRBANK_BOL_ODE";
         }
-        if ("COIN".equals(provider) || "FULL_COIN_PAYMENT".equalsIgnoreCase(payment.getType())) {
-            return null;
-        }
-        if (payment.getInstallmentMonths() != null && payment.getInstallmentMonths() > 0) {
-            return "INSTALLMENT_CARD";
-        }
-        // ABB/BOB (and some Epoint rows) persist the installment flag in type, not months.
-        String type = payment.getType() == null
-                ? ""
-                : payment.getType().trim().toUpperCase(java.util.Locale.ROOT);
-        if (type.contains("INSTALLMENT")) {
-            return "INSTALLMENT_CARD";
-        }
-        return "DEBIT_CARD";
+        return null;
     }
 
     @Override

@@ -20,8 +20,8 @@ message GetLatestSuccessfulPaymentsRequest {
 
 /**
  * Latest SUCCESS payment per user, already mapped to the admin payment-method enum:
- * BIRBANK_BOL_ODE | ABB_BNPL | DEBIT_CARD | INSTALLMENT_CARD.
- * Empty payment_method means the user has no successful card/BNPL payment.
+ * BIRBANK_BOL_ODE | ABB_BNPL.
+ * Empty payment_method means the user's latest SUCCESS payment is not one of those rails.
  */
 message LatestSuccessfulPayment {
   int64 user_id = 1;
