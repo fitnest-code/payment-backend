@@ -11,6 +11,28 @@ service PaymentService {
   rpc PayWithCard (PayWithCardRequest) returns (PayWithCardResponse);
   rpc GetUserCards (GetUserCardsRequest) returns (GetUserCardsResponse);
   rpc GetCoinWallet (GetCoinWalletRequest) returns (GetCoinWalletResponse);
+  rpc GetLatestSuccessfulPayments (GetLatestSuccessfulPaymentsRequest) returns (GetLatestSuccessfulPaymentsResponse);
+}
+
+message GetLatestSuccessfulPaymentsRequest {
+  repeated int64 user_ids = 1;
+}
+
+/**
+ * Latest SUCCESS payment per user, already mapped to the admin payment-method enum:
+ * BIRBANK_BOL_ODE | ABB_BNPL | DEBIT_CARD | INSTALLMENT_CARD.
+ * Empty payment_method means the user has no successful card/BNPL payment.
+ */
+message LatestSuccessfulPayment {
+  int64 user_id = 1;
+  string payment_method = 2;
+  string provider = 3;
+  int32 installment_months = 4;
+  string created_at = 5; // ISO-8601 local datetime, empty if none
+}
+
+message GetLatestSuccessfulPaymentsResponse {
+  repeated LatestSuccessfulPayment payments = 1;
 }
 
 message GetCoinWalletRequest {

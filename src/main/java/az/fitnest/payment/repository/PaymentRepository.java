@@ -44,6 +44,10 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
             String provider, Long userId, java.util.Collection<String> statuses, java.time.LocalDateTime after);
 
     List<Payment> findAllByUserId(Long userId);
+
+    /** Admin customer list: latest successful payment per user (newest first). */
+    List<Payment> findByUserIdInAndStatusOrderByCreatedDateDesc(java.util.Collection<Long> userIds, String status);
+
     List<Payment> findByStatusAndCreatedDateBetween(String status, java.time.LocalDateTime start, java.time.LocalDateTime end);
 
     /** Dashboard income: SUCCESS cash rails only (excludes FitCoin full checkout). */
