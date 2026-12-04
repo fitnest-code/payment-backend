@@ -416,6 +416,70 @@ public class PaymentGrpcService extends PaymentServiceGrpc.PaymentServiceImplBas
     }
 
     @Override
+    public void getLatestSuccessfulPayments(GetLatestSuccessfulPaymentsRequest request,
+                                            StreamObserver<GetLatestSuccessfulPaymentsResponse> responseObserver) {
+        log.debug("Received gRPC GetLatestSuccessfulPayments request for {} user(s)", request.getUserIdsCount());
+        try {
+            GetLatestSuccessfulPaymentsResponse.Builder response = GetLatestSuccessfulPaymentsResponse.newBuilder();
+            if (request.getUserIdsCount() == 0) {
+                responseObserver.onNext(response.build());
+                responseObserver.onCompleted();
+                return;
+            }
+
+            java.util.List<az.fitnest.payment.model.entity.Payment> payments =
+                    paymentRepository.findByUserIdInAndStatusOrderByCreatedDateDesc(
+                            request.getUserIdsList(), "SUCCESS");
+
+            java.util.Set<Long> resolved = new java.util.HashSet<>();
+            for (az.fitnest.payment.model.entity.Payment payment : payments) {
+                Long userId = payment.getUserId();
+                if (userId == null || resolved.contains(userId)) {
+                    continue;
+                }
+                String method = toPaymentMethod(payment);
+                if (method == null) {
+                    // Coin-only checkout: keep looking for the user's latest card/BNPL payment.
+                    continue;
+                }
+                resolved.add(userId);
+                response.addPayments(LatestSuccessfulPayment.newBuilder()
+                        .setUserId(userId)
+                        .setPaymentMethod(method)
+                        .setProvider(payment.getProvider() != null ? payment.getProvider() : "")
+                        .setInstallmentMonths(payment.getInstallmentMonths() != null ? payment.getInstallmentMonths() : 0)
+                        .setCreatedAt(payment.getCreatedDate() != null ? payment.getCreatedDate().toString() : "")
+                        .build());
+            }
+
+            responseObserver.onNext(response.build());
+            responseObserver.onCompleted();
+        } catch (Exception e) {
+            log.error("Error in getLatestSuccessfulPayments", e);
+            responseObserver.onError(io.grpc.Status.INTERNAL.withDescription(e.getMessage()).asRuntimeException());
+        }
+    }
+
+    static String toPaymentMethod(az.fitnest.payment.model.entity.Payment payment) {
+        String provider = payment.getProvider() == null
+                ? ""
+                : payment.getProvider().trim().toUpperCase(java.util.Locale.ROOT);
+        if ("ABB_BNPL".equals(provider)) {
+            return "ABB_BNPL";
+        }
+        if ("KAPITAL_BOL_ODE".equals(provider) || "BIRBANK_BOL_ODE".equals(provider)) {
+            return "BIRBANK_BOL_ODE";
+        }
+        if ("COIN".equals(provider) || "FULL_COIN_PAYMENT".equalsIgnoreCase(payment.getType())) {
+            return null;
+        }
+        if (payment.getInstallmentMonths() != null && payment.getInstallmentMonths() > 0) {
+            return "INSTALLMENT_CARD";
+        }
+        return "DEBIT_CARD";
+    }
+
+    @Override
     public void getUserCards(GetUserCardsRequest request, StreamObserver<GetUserCardsResponse> responseObserver) {
         log.info("Received gRPC GetUserCards request for userId: {}", request.getUserId());
         try {
