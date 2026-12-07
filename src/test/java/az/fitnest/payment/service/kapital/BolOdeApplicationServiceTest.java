@@ -1,5 +1,7 @@
 package az.fitnest.payment.service.kapital;
 
+import az.fitnest.order.grpc.PackageNameInfo;
+import az.fitnest.payment.client.SubscriptionPackageGrpcClient;
 import az.fitnest.payment.dto.kapital.bolode.BolOdeAdminUpdateRequest;
 import az.fitnest.payment.dto.kapital.bolode.BolOdeInitRequest;
 import az.fitnest.payment.dto.kapital.bolode.BolOdeInitResponse;
@@ -28,6 +30,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
@@ -44,6 +47,8 @@ class BolOdeApplicationServiceTest {
     private PaymentRepository paymentRepository;
     @Mock
     private SubscriptionCheckoutService checkoutService;
+    @Mock
+    private SubscriptionPackageGrpcClient packageClient;
     @InjectMocks
     private BolOdeApplicationService service;
 
@@ -123,8 +128,12 @@ class BolOdeApplicationServiceTest {
             return a;
         });
 
+        when(packageClient.getPackageNamesByIds(java.util.List.of(1L)))
+                .thenReturn(java.util.List.of(PackageNameInfo.newBuilder().setPackageId(1L).setName("Bronze").build()));
+
         BolOdeInitResponse res = service.init(USER, validRequest());
 
+        verify(applicationRepository).saveAndFlush(argThat(a -> "Bronze".equals(a.getPackageName())));
         assertEquals("BÖ-1042", res.getDisplayId());
         assertEquals("NEW", res.getStatus());
         assertEquals(6, res.getDurationMonths());
