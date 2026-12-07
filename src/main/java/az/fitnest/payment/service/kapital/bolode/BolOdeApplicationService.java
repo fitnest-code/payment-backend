@@ -1,5 +1,6 @@
 package az.fitnest.payment.service.kapital.bolode;
 
+import az.fitnest.payment.client.SubscriptionPackageGrpcClient;
 import az.fitnest.payment.dto.kapital.bolode.*;
 import az.fitnest.payment.exception.BadRequestException;
 import az.fitnest.payment.exception.BolOdeActiveApplicationException;
@@ -59,6 +60,7 @@ public class BolOdeApplicationService {
     private final BolOdeApplicationEventRepository eventRepository;
     private final PaymentRepository paymentRepository;
     private final SubscriptionCheckoutService checkoutService;
+    private final SubscriptionPackageGrpcClient packageClient;
 
     // ------------------------------------------------------------------ user
 
@@ -118,7 +120,7 @@ public class BolOdeApplicationService {
         app.setExtraPhone2(extra2);
         app.setBirbankConsentAccepted(true);
         app.setMygovConsentAccepted(true);
-        app.setPackageName(request.getPackageName());
+        app.setPackageName(resolvePackageName(quote.packageId(), request.getPackageName()));
         app.setDurationMonths(quote.durationMonths());
         app.setFinalAmount(amount);
         app.setOptionId(quote.optionId());
@@ -440,6 +442,20 @@ public class BolOdeApplicationService {
         e.setMessage(message);
         e.setDeclineReason(declineReason);
         eventRepository.save(e);
+    }
+
+    /** Server name wins; the client value is optional and only a fallback if the lookup fails. */
+    private String resolvePackageName(Long packageId, String fallback) {
+        try {
+            return packageClient.getPackageNamesByIds(List.of(packageId)).stream()
+                    .map(p -> p.getName())
+                    .filter(name -> !name.isBlank())
+                    .findFirst()
+                    .orElse(fallback);
+        } catch (RuntimeException e) {
+            log.warn("Package name lookup failed for packageId={}: {}", packageId, e.getMessage());
+            return fallback;
+        }
     }
 
     private String customerVisibleReason(BolOdeApplication app) {
