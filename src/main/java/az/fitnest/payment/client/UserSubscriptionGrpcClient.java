@@ -37,6 +37,21 @@ public class UserSubscriptionGrpcClient {
         return assignSubscriptionToUser(userId, planId, optionId, false);
     }
 
+    /** Böl ödə assignment: records the rail on the subscription (payment_method BIRBANK_BOL_ODE). */
+    public AssignSubscriptionToUserResponse assignBolOdeSubscription(Long userId, Long planId, Long optionId, String orderRef) {
+        return stub.assignSubscriptionToUser(AssignSubscriptionToUserRequest.newBuilder()
+                .setUserId(userId).setPlanId(planId).setOptionId(optionId)
+                .setPurchasePaymentProvider("KAPITAL_BOL_ODE")
+                .setPurchasePaymentOrderId(orderRef == null ? "" : orderRef)
+                .setPaymentMethod("BIRBANK_BOL_ODE")
+                .build());
+    }
+
+    public void removeAllSubscriptionsOfUser(Long userId) {
+        stub.removeAllSubscriptionsOfUser(
+                az.fitnest.order.grpc.RemoveAllSubscriptionsOfUserRequest.newBuilder().setUserId(userId).build());
+    }
+
     public az.fitnest.order.grpc.ActiveSubscriptionResponse getActiveSubscription(Long userId) {
         return stub.withDeadlineAfter(2, java.util.concurrent.TimeUnit.SECONDS).getActiveSubscription(
                 az.fitnest.order.grpc.GetActiveSubscriptionRequest.newBuilder().setUserId(userId).build());

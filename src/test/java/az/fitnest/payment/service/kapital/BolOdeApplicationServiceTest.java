@@ -53,6 +53,8 @@ class BolOdeApplicationServiceTest {
     private az.fitnest.payment.client.UserSubscriptionGrpcClient subscriptionClient;
     @Mock
     private az.fitnest.payment.service.coin.CoinNotificationPublisher notifier;
+    @Mock
+    private az.fitnest.payment.client.UserGrpcClient userClient;
     @InjectMocks
     private BolOdeApplicationService service;
 
@@ -237,6 +239,29 @@ class BolOdeApplicationServiceTest {
     }
 
     @Test
+    void reopenRejectsDeclined() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.DECLINED)));
+        assertThrows(ConflictException.class, () -> service.adminReopen(11L, 1L, "səbəb"));
+    }
+
+    @Test
+    void cancelRequiresReason() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.IN_REVIEW)));
+        BolOdeAdminUpdateRequest req = new BolOdeAdminUpdateRequest();
+        req.setStatus(BolOdeApplicationStatus.CANCELLED);
+        assertThrows(BadRequestException.class, () -> service.adminUpdate(11L, 1L, req));
+    }
+
+    @Test
+    void pushTextIsLocalized() {
+        assertTrue(BolOdeApplicationService.pushText("assign", "ru", "Bronze")[0].contains("подписка"));
+        assertTrue(BolOdeApplicationService.pushText("cancel", "en", "BÖ-1")[0].contains("cancelled"));
+        assertEquals("Abunəliyin aktivləşdi", BolOdeApplicationService.pushText("assign", "xx", "Bronze")[0]);
+    }
+
+    @Test
     void reopenMovesClosedToInReviewAndLogsReason() {
         when(applicationRepository.findByIdForUpdate(11L))
                 .thenReturn(Optional.of(app(BolOdeApplicationStatus.APPROVED)));
@@ -266,7 +291,7 @@ class BolOdeApplicationServiceTest {
 
         service.adminAssignSubscription(11L, 1L);
 
-        verify(subscriptionClient).assignSubscriptionToUser(USER, 1L, 2L);
+        verify(subscriptionClient).assignBolOdeSubscription(USER, 1L, 2L, null);
         verify(eventRepository).save(argThat(e -> "SUBSCRIPTION_ASSIGNED".equals(e.getActionType())));
     }
 

@@ -10,6 +10,7 @@ option java_outer_classname = "UserSubscriptionProto";
 service UserSubscriptionService {
   rpc AssignSubscriptionToUser(AssignSubscriptionToUserRequest) returns (AssignSubscriptionToUserResponse);
   rpc TerminateActiveFreeze(TerminateActiveFreezeRequest) returns (TerminateActiveFreezeResponse);
+  rpc RemoveAllSubscriptionsOfUser(RemoveAllSubscriptionsOfUserRequest) returns (RemoveAllSubscriptionsOfUserResponse);
   rpc GetActiveSubscription(GetActiveSubscriptionRequest) returns (ActiveSubscriptionResponse);
 }
 
@@ -28,6 +29,10 @@ message AssignSubscriptionToUserRequest {
   int64 plan_id = 2;
   int64 option_id = 3;
   bool auto_payment_enabled = 4;
+  string purchase_payment_provider = 5;
+  string purchase_payment_order_id = 6;
+  int32 purchase_bnpl_term = 7; // 0 = unset
+  string payment_method = 8; // BIRBANK_BOL_ODE | ABB_BNPL
 }
 
 message AssignSubscriptionToUserResponse {
@@ -53,4 +58,12 @@ message ActiveSubscriptionResponse {
   string payment_method = 7;
   string payment_provider = 8;
   bool home_gym_mode = 9;
+}
+
+message RemoveAllSubscriptionsOfUserRequest {
+  int64 user_id = 1;
+}
+
+message RemoveAllSubscriptionsOfUserResponse {
+  bool success = 1;
 }

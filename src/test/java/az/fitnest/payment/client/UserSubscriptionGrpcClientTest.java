@@ -114,7 +114,7 @@ class UserSubscriptionGrpcClientTest {
     }
 
     @Test
-    @DisplayName("assign request carries exactly user_id/plan_id/option_id/auto_payment_enabled - no campaign fields")
+    @DisplayName("assign request has the four base fields plus payment fields - no campaign fields")
     void testAssignSubscriptionToUser_RequestCarriesNoCampaignFields() {
         when(blockingStub.assignSubscriptionToUser(any(AssignSubscriptionToUserRequest.class)))
                 .thenReturn(AssignSubscriptionToUserResponse.getDefaultInstance());
@@ -125,7 +125,8 @@ class UserSubscriptionGrpcClientTest {
                 ArgumentCaptor.forClass(AssignSubscriptionToUserRequest.class);
         verify(blockingStub).assignSubscriptionToUser(captor.capture());
         assertEquals(
-                List.of("user_id", "plan_id", "option_id", "auto_payment_enabled"),
+                List.of("user_id", "plan_id", "option_id", "auto_payment_enabled",
+                        "purchase_payment_provider", "purchase_payment_order_id", "purchase_bnpl_term", "payment_method"),
                 fieldNames(captor.getValue().getDescriptorForType()));
     }
 
