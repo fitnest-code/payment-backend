@@ -270,6 +270,57 @@ class BolOdeApplicationServiceTest {
         verify(eventRepository).save(argThat(e -> "SUBSCRIPTION_ASSIGNED".equals(e.getActionType())));
     }
 
+    // ------------------------------------------------------ status-check
+
+    private void apps(BolOdeApplication... a) {
+        when(applicationRepository.findByUserIdOrderByCreatedAtDesc(USER)).thenReturn(java.util.List.of(a));
+    }
+
+    @Test
+    void statusCheckNoApplicationsNotBlocking() {
+        apps();
+        assertFalse(service.statusCheck(USER).isHasBlockingApplication());
+    }
+
+    @Test
+    void statusCheckInReviewBlocksAsUnderReview() {
+        apps(app(BolOdeApplicationStatus.IN_REVIEW));
+        var r = service.statusCheck(USER);
+        assertTrue(r.isHasBlockingApplication());
+        assertEquals("UNDER_REVIEW", r.getStatus());
+    }
+
+    @Test
+    void statusCheckApprovedBlocksOnlyWhileSubscriptionActive() {
+        apps(app(BolOdeApplicationStatus.APPROVED));
+        when(subscriptionClient.getActiveSubscription(USER)).thenReturn(
+                az.fitnest.order.grpc.ActiveSubscriptionResponse.newBuilder()
+                        .setSubscriptionStatus("ACTIVE").setExpiresAt("2027-03-15T00:00:00Z").build());
+        var r = service.statusCheck(USER);
+        assertTrue(r.isHasBlockingApplication());
+        assertEquals("2027-03-15T00:00:00Z", r.getSubscriptionActiveUntil());
+
+        when(subscriptionClient.getActiveSubscription(USER)).thenReturn(
+                az.fitnest.order.grpc.ActiveSubscriptionResponse.getDefaultInstance());
+        assertFalse(service.statusCheck(USER).isHasBlockingApplication());
+    }
+
+    @Test
+    void statusCheckRecentRejectionBlocksOldOneDoesNot() {
+        BolOdeApplication recent = app(BolOdeApplicationStatus.DECLINED);
+        recent.setUpdatedAt(Instant.now().minus(java.time.Duration.ofDays(18)));
+        apps(recent);
+        var r = service.statusCheck(USER);
+        assertTrue(r.isHasBlockingApplication());
+        assertEquals("REJECTED", r.getStatus());
+        assertEquals(18, r.getDaysSinceRejection());
+
+        BolOdeApplication old = app(BolOdeApplicationStatus.DECLINED);
+        old.setUpdatedAt(Instant.now().minus(java.time.Duration.ofDays(31)));
+        apps(old);
+        assertFalse(service.statusCheck(USER).isHasBlockingApplication());
+    }
+
     // ---------------------------------------------------------------- SLA
 
     @Test

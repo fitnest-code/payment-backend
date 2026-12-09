@@ -19,7 +19,7 @@ import java.util.Map;
  * Dual mapping mirrors the other providers: direct path and the gateway-forwarded /api/v2 path.
  */
 @RestController
-@RequestMapping({"/payment/kapital/bol-ode", "/api/v2/payment/kapital/bol-ode"})
+@RequestMapping({"/payment/kapital/bol-ode", "/api/v2/payment/kapital/bol-ode", "/api/bnpl/bol-ode"})
 @RequiredArgsConstructor
 @Tag(name = "Kapital Böl ödə", description = "Kapital Bank Böl ödə manual application workflow")
 public class KapitalBolOdePaymentController {
@@ -40,6 +40,12 @@ public class KapitalBolOdePaymentController {
             body.put("displayId", e.getDisplayId());
             return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
         }
+    }
+
+    @Operation(summary = "Checkout pre-check: bloklayıcı Böl ödə müraciəti varmı")
+    @GetMapping("/applications/status-check")
+    public BolOdeStatusCheckResponse statusCheck(Authentication authentication) {
+        return service.statusCheck(userId(authentication));
     }
 
     @Operation(summary = "İstifadəçinin ən son Böl ödə müraciəti (204 = yoxdur)")

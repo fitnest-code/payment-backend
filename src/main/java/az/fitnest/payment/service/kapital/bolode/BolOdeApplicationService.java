@@ -68,6 +68,10 @@ public class BolOdeApplicationService {
     private final UserSubscriptionGrpcClient subscriptionClient;
     private final CoinNotificationPublisher notifier;
 
+    /** Rejection cool-down; bank may change it. */
+    @org.springframework.beans.factory.annotation.Value("${bol-ode.rejection-block-days:30}")
+    private int rejectionBlockDays = 30;
+
     // ------------------------------------------------------------------ user
 
     @Transactional
@@ -157,6 +161,52 @@ public class BolOdeApplicationService {
                 .createdAt(saved.getCreatedAt())
                 .waitRemainingSeconds(waitRemainingSeconds(saved))
                 .build();
+    }
+
+    /**
+     * Checkout pre-check. Blocking: any NEW/PENDING/IN_REVIEW; APPROVED only while the user's
+     * subscription is still ACTIVE/FROZEN in order-backend; DECLINED only if it is the latest
+     * application and decided within the cool-down window.
+     */
+    @Transactional(readOnly = true)
+    public BolOdeStatusCheckResponse statusCheck(Long userId) {
+        requireUser(userId);
+        List<BolOdeApplication> apps = applicationRepository.findByUserIdOrderByCreatedAtDesc(userId);
+
+        for (BolOdeApplication a : apps) {
+            if (BolOdeApplicationStatus.AWAITING_DECISION.contains(a.getStatus())) {
+                return BolOdeStatusCheckResponse.builder().hasBlockingApplication(true)
+                        .applicationId(String.valueOf(a.getId()))
+                        .status(a.getStatus() == BolOdeApplicationStatus.IN_REVIEW ? "UNDER_REVIEW" : a.getStatus().name())
+                        .createdAt(a.getCreatedAt()).build();
+            }
+        }
+        Optional<BolOdeApplication> approved = apps.stream()
+                .filter(a -> a.getStatus() == BolOdeApplicationStatus.APPROVED).findFirst();
+        if (approved.isPresent()) {
+            var sub = subscriptionClient.getActiveSubscription(userId);
+            String st = sub.getSubscriptionStatus();
+            if ("ACTIVE".equals(st) || "FROZEN".equals(st)) {
+                return BolOdeStatusCheckResponse.builder().hasBlockingApplication(true)
+                        .applicationId(String.valueOf(approved.get().getId())).status("APPROVED")
+                        .createdAt(approved.get().getCreatedAt())
+                        .subscriptionActiveUntil(sub.getExpiresAt().isBlank() ? null : sub.getExpiresAt()).build();
+            }
+        }
+        if (!apps.isEmpty() && apps.get(0).getStatus() == BolOdeApplicationStatus.DECLINED) {
+            BolOdeApplication latest = apps.get(0);
+            // Decision time = when it was declined (updatedAt; no dedicated column).
+            Instant decisionAt = latest.getUpdatedAt() != null ? latest.getUpdatedAt() : latest.getCreatedAt();
+            Instant eligibleAt = decisionAt.plus(Duration.ofDays(rejectionBlockDays));
+            if (Instant.now().isBefore(eligibleAt)) {
+                return BolOdeStatusCheckResponse.builder().hasBlockingApplication(true)
+                        .applicationId(String.valueOf(latest.getId())).status("REJECTED")
+                        .decisionAt(decisionAt)
+                        .daysSinceRejection(Duration.between(decisionAt, Instant.now()).toDays())
+                        .eligibleForNewApplicationAt(eligibleAt).build();
+            }
+        }
+        return BolOdeStatusCheckResponse.builder().hasBlockingApplication(false).build();
     }
 
     /** Latest application of the user (any status) so a decline reason stays visible after DECLINED. */

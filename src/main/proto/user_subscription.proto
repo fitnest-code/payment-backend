@@ -10,6 +10,7 @@ option java_outer_classname = "UserSubscriptionProto";
 service UserSubscriptionService {
   rpc AssignSubscriptionToUser(AssignSubscriptionToUserRequest) returns (AssignSubscriptionToUserResponse);
   rpc TerminateActiveFreeze(TerminateActiveFreezeRequest) returns (TerminateActiveFreezeResponse);
+  rpc GetActiveSubscription(GetActiveSubscriptionRequest) returns (ActiveSubscriptionResponse);
 }
 
 message TerminateActiveFreezeRequest {
@@ -35,4 +36,21 @@ message AssignSubscriptionToUserResponse {
   int32 bonus_months = 3;
   bool campaign_applied = 4;
   int64 campaign_id = 5;
+}
+
+// Must stay field-compatible with order-backend/src/main/proto/user_subscription.proto.
+message GetActiveSubscriptionRequest {
+  int64 user_id = 1;
+}
+
+message ActiveSubscriptionResponse {
+  string package_name = 1;
+  string subscription_status = 2;  // ACTIVE, FROZEN, or empty for no subscription
+  int64 package_id = 3;
+  int32 total_limit = 4;
+  int32 remaining_limit = 5;
+  string expires_at = 6;
+  string payment_method = 7;
+  string payment_provider = 8;
+  bool home_gym_mode = 9;
 }

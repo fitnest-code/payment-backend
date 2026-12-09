@@ -37,6 +37,11 @@ public class UserSubscriptionGrpcClient {
         return assignSubscriptionToUser(userId, planId, optionId, false);
     }
 
+    public az.fitnest.order.grpc.ActiveSubscriptionResponse getActiveSubscription(Long userId) {
+        return stub.withDeadlineAfter(2, java.util.concurrent.TimeUnit.SECONDS).getActiveSubscription(
+                az.fitnest.order.grpc.GetActiveSubscriptionRequest.newBuilder().setUserId(userId).build());
+    }
+
     public void terminateActiveFreeze(Long subscriptionId) {
         terminateActiveFreeze(subscriptionId, null);
     }
