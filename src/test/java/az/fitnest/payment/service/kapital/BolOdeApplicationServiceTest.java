@@ -49,6 +49,10 @@ class BolOdeApplicationServiceTest {
     private SubscriptionCheckoutService checkoutService;
     @Mock
     private SubscriptionPackageGrpcClient packageClient;
+    @Mock
+    private az.fitnest.payment.client.UserSubscriptionGrpcClient subscriptionClient;
+    @Mock
+    private az.fitnest.payment.service.coin.CoinNotificationPublisher notifier;
     @InjectMocks
     private BolOdeApplicationService service;
 
@@ -216,6 +220,54 @@ class BolOdeApplicationServiceTest {
         req.setStatus(BolOdeApplicationStatus.IN_REVIEW);
 
         assertThrows(ConflictException.class, () -> service.adminUpdate(11L, 1L, req));
+    }
+
+    // ------------------------------------------------- reopen / assign
+
+    @Test
+    void reopenRequiresNonBlankReason() {
+        assertThrows(BadRequestException.class, () -> service.adminReopen(11L, 1L, "  "));
+    }
+
+    @Test
+    void reopenRejectsOpenStatus() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.NEW)));
+        assertThrows(ConflictException.class, () -> service.adminReopen(11L, 1L, "səbəb"));
+    }
+
+    @Test
+    void reopenMovesClosedToInReviewAndLogsReason() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.APPROVED)));
+        when(applicationRepository.saveAndFlush(any(BolOdeApplication.class))).thenAnswer(i -> i.getArgument(0));
+
+        service.adminReopen(11L, 1L, " səhv təsdiq ");
+
+        verify(eventRepository).save(argThat(e -> "REOPEN".equals(e.getActionType())
+                && "səhv təsdiq".equals(e.getReason())
+                && e.getToStatus() == BolOdeApplicationStatus.IN_REVIEW));
+    }
+
+    @Test
+    void assignSubscriptionRejectedUnlessApproved() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.IN_REVIEW)));
+        assertThrows(ConflictException.class, () -> service.adminAssignSubscription(11L, 1L));
+        verifyNoInteractions(subscriptionClient);
+    }
+
+    @Test
+    void assignSubscriptionCallsOrderOnceAndLogsEvent() {
+        BolOdeApplication a = app(BolOdeApplicationStatus.APPROVED);
+        a.setPackageId(1L);
+        a.setOptionId(2L);
+        when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
+
+        service.adminAssignSubscription(11L, 1L);
+
+        verify(subscriptionClient).assignSubscriptionToUser(USER, 1L, 2L);
+        verify(eventRepository).save(argThat(e -> "SUBSCRIPTION_ASSIGNED".equals(e.getActionType())));
     }
 
     // ---------------------------------------------------------------- SLA

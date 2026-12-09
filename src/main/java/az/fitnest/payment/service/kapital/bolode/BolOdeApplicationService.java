@@ -1,6 +1,8 @@
 package az.fitnest.payment.service.kapital.bolode;
 
 import az.fitnest.payment.client.SubscriptionPackageGrpcClient;
+import az.fitnest.payment.client.UserSubscriptionGrpcClient;
+import az.fitnest.payment.service.coin.CoinNotificationPublisher;
 import az.fitnest.payment.dto.kapital.bolode.*;
 import az.fitnest.payment.exception.BadRequestException;
 import az.fitnest.payment.exception.BolOdeActiveApplicationException;
@@ -55,12 +57,16 @@ public class BolOdeApplicationService {
 
     private static final Pattern FIN_PATTERN = Pattern.compile("^[A-Z0-9]{7}$");
     private static final int MIN_AGE_YEARS = 18;
+    private static final java.util.Set<BolOdeApplicationStatus> REOPENABLE = java.util.EnumSet.of(
+            BolOdeApplicationStatus.APPROVED, BolOdeApplicationStatus.DECLINED, BolOdeApplicationStatus.CANCELLED);
 
     private final BolOdeApplicationRepository applicationRepository;
     private final BolOdeApplicationEventRepository eventRepository;
     private final PaymentRepository paymentRepository;
     private final SubscriptionCheckoutService checkoutService;
     private final SubscriptionPackageGrpcClient packageClient;
+    private final UserSubscriptionGrpcClient subscriptionClient;
+    private final CoinNotificationPublisher notifier;
 
     // ------------------------------------------------------------------ user
 
@@ -138,7 +144,7 @@ public class BolOdeApplicationService {
             throw new BolOdeActiveApplicationException(existing.getId(), existing.getDisplayId());
         }
         recordEvent(saved.getId(), BolOdeApplicationEvent.ACTOR_SYSTEM, null,
-                null, BolOdeApplicationStatus.NEW, "Müraciət yaradıldı", null);
+                null, BolOdeApplicationStatus.NEW, "Müraciət yaradıldı", null, "CREATED", null);
 
         log.info("[BOL_ODE] created displayId={} appId={} userId={}", displayId, saved.getId(), userId);
         return BolOdeInitResponse.builder()
@@ -204,7 +210,7 @@ public class BolOdeApplicationService {
         BolOdeApplication saved = applicationRepository.save(app);
         syncPayment(saved);
         recordEvent(saved.getId(), BolOdeApplicationEvent.ACTOR_USER, userId,
-                from, BolOdeApplicationStatus.CANCELLED, "İstifadəçi tərəfindən ləğv edildi", null);
+                from, BolOdeApplicationStatus.CANCELLED, "İstifadəçi tərəfindən ləğv edildi", null, "USER_CANCEL", null);
         log.info("[BOL_ODE] cancelled displayId={} userId={}", saved.getDisplayId(), userId);
         return toUserResponse(saved);
     }
@@ -303,10 +309,86 @@ public class BolOdeApplicationService {
         // The note text itself is not copied into the audit message (only that it changed).
         recordEvent(saved.getId(), BolOdeApplicationEvent.ACTOR_ADMIN, adminUserId, from, saved.getStatus(),
                 "Admin yeniləməsi: " + String.join(", ", changes),
-                target == BolOdeApplicationStatus.DECLINED ? saved.getDeclineReason() : null);
+                target == BolOdeApplicationStatus.DECLINED ? saved.getDeclineReason() : null,
+                statusChanged ? "STATUS_CHANGE" : "ADMIN_UPDATE", null);
+        // Idempotent by construction: unchanged saves return early above, so no repeat push.
+        if (statusChanged && target == BolOdeApplicationStatus.CANCELLED) {
+            notifyQuietly(saved.getUserId(), "Müraciətin ləğv edildi", saved.getDisplayId()
+                    + " nömrəli Böl ödə müraciətin FitNest tərəfindən ləğv edildi. "
+                    + "Ətraflı məlumat üçün bizimlə əlaqə saxlaya bilərsən.");
+        }
         log.info("[BOL_ODE] admin update displayId={} adminId={} changes={}",
                 saved.getDisplayId(), adminUserId, changes);
         return toAdminDetail(saved);
+    }
+
+    /** Closed applications reopen as IN_REVIEW (open question in SCRUM-277; change here if PO decides otherwise). */
+    @Transactional
+    public BolOdeAdminDetail adminReopen(Long id, Long adminUserId, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new BadRequestException("Yenidən açmaq üçün səbəb məcburidir");
+        }
+        BolOdeApplication app = applicationRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Böl ödə müraciəti tapılmadı"));
+        BolOdeApplicationStatus from = app.getStatus();
+        if (!REOPENABLE.contains(from)) {
+            throw new ConflictException("Status " + from + " olan müraciət yenidən açıla bilməz");
+        }
+        app.setStatus(BolOdeApplicationStatus.IN_REVIEW);
+        BolOdeApplication saved;
+        try {
+            saved = applicationRepository.saveAndFlush(app);
+        } catch (DataIntegrityViolationException e) {
+            // The customer already has another active application (partial unique index).
+            throw new ConflictException("İstifadəçinin başqa aktiv müraciəti var, bu müraciət açıla bilməz");
+        }
+        if (from != BolOdeApplicationStatus.APPROVED && saved.getPaymentId() != null) {
+            paymentRepository.findById(saved.getPaymentId()).ifPresent(p -> {
+                p.setStatus("PENDING");
+                p.setCallbackProcessed(false);
+                paymentRepository.save(p);
+            });
+        }
+        recordEvent(saved.getId(), BolOdeApplicationEvent.ACTOR_ADMIN, adminUserId, from, saved.getStatus(),
+                "Müraciət yenidən açıldı", null, "REOPEN", reason.trim());
+        log.info("[BOL_ODE] reopened displayId={} adminId={} from={}", saved.getDisplayId(), adminUserId, from);
+        return toAdminDetail(saved);
+    }
+
+    @Transactional
+    public BolOdeAdminDetail adminAssignSubscription(Long id, Long adminUserId) {
+        BolOdeApplication app = applicationRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Böl ödə müraciəti tapılmadı"));
+        if (app.getStatus() != BolOdeApplicationStatus.APPROVED) {
+            throw new ConflictException("Abunəlik yalnız APPROVED statuslu müraciət üçün təyin edilə bilər");
+        }
+        if (app.getPackageId() == null || app.getOptionId() == null) {
+            throw new BadRequestException("Müraciətdə paket/müddət məlumatı yoxdur");
+        }
+        boolean already = eventRepository.findByApplicationIdOrderByCreatedAtAscIdAsc(id).stream()
+                .anyMatch(e -> "SUBSCRIPTION_ASSIGNED".equals(e.getActionType()));
+        if (already) {
+            throw new ConflictException("Bu müraciət üçün abunəlik artıq təyin edilib");
+        }
+        // shortcut: gRPC call is not rolled back with the DB tx; a failed event insert after
+        // a successful assign would allow a retry to double-assign. Upgrade to an outbox if it bites.
+        subscriptionClient.assignSubscriptionToUser(app.getUserId(), app.getPackageId(), app.getOptionId());
+        recordEvent(id, BolOdeApplicationEvent.ACTOR_ADMIN, adminUserId, app.getStatus(), app.getStatus(),
+                "Abunəlik təyin edildi: " + app.getPackageName() + " · " + app.getDurationMonths() + " ay",
+                null, "SUBSCRIPTION_ASSIGNED", null);
+        notifyQuietly(app.getUserId(), "Abunəliyin aktivləşdi", app.getPackageName()
+                + " abunəliyin aktivləşdi. İndi FitNest-in bütün imkanlarından istifadə edə bilərsən.");
+        log.info("[BOL_ODE] subscription assigned displayId={} adminId={}", app.getDisplayId(), adminUserId);
+        return toAdminDetail(app);
+    }
+
+    /** A push failure must never roll back the admin action. */
+    private void notifyQuietly(Long userId, String title, String body) {
+        try {
+            notifier.sendPush(userId, title, body);
+        } catch (RuntimeException e) {
+            log.warn("[BOL_ODE] push failed userId={}: {}", userId, e.getMessage());
+        }
     }
 
     @Transactional(readOnly = true)
@@ -321,6 +403,8 @@ public class BolOdeApplicationService {
                         .toStatus(e.getToStatus() != null ? e.getToStatus().name() : null)
                         .message(e.getMessage())
                         .declineReason(e.getDeclineReason())
+                        .actionType(e.getActionType())
+                        .reason(e.getReason())
                         .createdAt(e.getCreatedAt())
                         .build())
                 .toList();
@@ -433,7 +517,15 @@ public class BolOdeApplicationService {
     private void recordEvent(Long applicationId, String actorType, Long actorUserId,
                              BolOdeApplicationStatus from, BolOdeApplicationStatus to,
                              String message, String declineReason) {
+        recordEvent(applicationId, actorType, actorUserId, from, to, message, declineReason, null, null);
+    }
+
+    private void recordEvent(Long applicationId, String actorType, Long actorUserId,
+                             BolOdeApplicationStatus from, BolOdeApplicationStatus to,
+                             String message, String declineReason, String actionType, String reason) {
         BolOdeApplicationEvent e = new BolOdeApplicationEvent();
+        e.setActionType(actionType);
+        e.setReason(reason);
         e.setApplicationId(applicationId);
         e.setActorType(actorType);
         e.setActorUserId(actorUserId);
