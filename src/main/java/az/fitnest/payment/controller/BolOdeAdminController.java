@@ -47,9 +47,8 @@ public class BolOdeAdminController {
 
     @PostMapping("/{id}/reopen")
     public BolOdeAdminDetail reopen(@PathVariable Long id,
-                                    @RequestBody BolOdeReopenRequest request,
                                     Authentication authentication) {
-        return service.adminReopen(id, adminId(authentication), request.getReason());
+        return service.adminReopen(id, adminId(authentication));
     }
 
     /** Assigns the subscription of an APPROVED application to its customer (409 otherwise). */

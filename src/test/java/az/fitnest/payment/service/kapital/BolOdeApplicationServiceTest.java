@@ -229,31 +229,30 @@ class BolOdeApplicationServiceTest {
     // ------------------------------------------------- reopen / assign
 
     @Test
-    void reopenRequiresNonBlankReason() {
-        assertThrows(BadRequestException.class, () -> service.adminReopen(11L, 1L, "  "));
-    }
-
-    @Test
     void reopenRejectsOpenStatus() {
         when(applicationRepository.findByIdForUpdate(11L))
                 .thenReturn(Optional.of(app(BolOdeApplicationStatus.NEW)));
-        assertThrows(ConflictException.class, () -> service.adminReopen(11L, 1L, "səbəb"));
+        assertThrows(ConflictException.class, () -> service.adminReopen(11L, 1L));
     }
 
     @Test
     void reopenRejectsDeclined() {
         when(applicationRepository.findByIdForUpdate(11L))
                 .thenReturn(Optional.of(app(BolOdeApplicationStatus.DECLINED)));
-        assertThrows(ConflictException.class, () -> service.adminReopen(11L, 1L, "səbəb"));
+        assertThrows(ConflictException.class, () -> service.adminReopen(11L, 1L));
     }
 
     @Test
-    void cancelRequiresReason() {
-        when(applicationRepository.findByIdForUpdate(11L))
-                .thenReturn(Optional.of(app(BolOdeApplicationStatus.IN_REVIEW)));
+    void cancelDoesNotRequireReason() {
+        BolOdeApplication a = app(BolOdeApplicationStatus.IN_REVIEW);
+        when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
+        when(applicationRepository.save(a)).thenReturn(a);
         BolOdeAdminUpdateRequest req = new BolOdeAdminUpdateRequest();
         req.setStatus(BolOdeApplicationStatus.CANCELLED);
-        assertThrows(BadRequestException.class, () -> service.adminUpdate(11L, 1L, req));
+
+        service.adminUpdate(11L, 1L, req);
+
+        assertEquals(BolOdeApplicationStatus.CANCELLED, a.getStatus());
     }
 
     @Test
@@ -288,10 +287,9 @@ class BolOdeApplicationServiceTest {
                 .thenReturn(Optional.of(app(BolOdeApplicationStatus.APPROVED)));
         when(applicationRepository.saveAndFlush(any(BolOdeApplication.class))).thenAnswer(i -> i.getArgument(0));
 
-        service.adminReopen(11L, 1L, " səhv təsdiq ");
+        service.adminReopen(11L, 1L);
 
         verify(eventRepository).save(argThat(e -> "REOPENED".equals(e.getActionType())
-                && "səhv təsdiq".equals(e.getReason())
                 && e.getToStatus() == BolOdeApplicationStatus.IN_REVIEW));
     }
 
@@ -301,7 +299,7 @@ class BolOdeApplicationServiceTest {
                 .thenReturn(Optional.of(app(BolOdeApplicationStatus.IN_REVIEW)));
         when(applicationRepository.saveAndFlush(any(BolOdeApplication.class))).thenAnswer(i -> i.getArgument(0));
 
-        service.adminReopen(11L, 1L, "qeyd");
+        service.adminReopen(11L, 1L);
 
         verify(eventRepository).save(argThat(e -> "REOPENED".equals(e.getActionType())));
         verifyNoInteractions(paymentRepository);
