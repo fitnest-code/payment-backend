@@ -28,6 +28,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Optional;
 
+import az.fitnest.payment.model.entity.BolOdeApplicationEvent;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -292,6 +293,35 @@ class BolOdeApplicationServiceTest {
         verify(eventRepository).save(argThat(e -> "REOPENED".equals(e.getActionType())
                 && "səhv təsdiq".equals(e.getReason())
                 && e.getToStatus() == BolOdeApplicationStatus.IN_REVIEW));
+    }
+
+    @Test
+    void reopenAllowsInReviewApplication() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.IN_REVIEW)));
+        when(applicationRepository.saveAndFlush(any(BolOdeApplication.class))).thenAnswer(i -> i.getArgument(0));
+
+        service.adminReopen(11L, 1L, "qeyd");
+
+        verify(eventRepository).save(argThat(e -> "REOPENED".equals(e.getActionType())));
+        verifyNoInteractions(paymentRepository);
+    }
+
+    @Test
+    void reopeningTwiceKeepsApprovedCancelOnlyRule() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.IN_REVIEW)));
+        BolOdeApplicationEvent first = new BolOdeApplicationEvent();
+        first.setActionType("REOPENED");
+        first.setFromStatus(BolOdeApplicationStatus.APPROVED);
+        BolOdeApplicationEvent second = new BolOdeApplicationEvent();
+        second.setActionType("REOPENED");
+        second.setFromStatus(BolOdeApplicationStatus.IN_REVIEW);
+        when(eventRepository.findByApplicationIdOrderByCreatedAtAscIdAsc(11L)).thenReturn(java.util.List.of(first, second));
+        BolOdeAdminUpdateRequest req = new BolOdeAdminUpdateRequest();
+        req.setStatus(BolOdeApplicationStatus.APPROVED);
+
+        assertThrows(ConflictException.class, () -> service.adminUpdate(11L, 1L, req));
     }
 
     @Test

@@ -58,6 +58,7 @@ public class BolOdeApplicationService {
     private static final Pattern FIN_PATTERN = Pattern.compile("^[A-Z0-9]{7}$");
     private static final int MIN_AGE_YEARS = 18;
     private static final java.util.Set<BolOdeApplicationStatus> REOPENABLE = java.util.EnumSet.of(
+            BolOdeApplicationStatus.PENDING, BolOdeApplicationStatus.IN_REVIEW,
             BolOdeApplicationStatus.APPROVED, BolOdeApplicationStatus.CANCELLED);
 
     private final BolOdeApplicationRepository applicationRepository;
@@ -406,7 +407,7 @@ public class BolOdeApplicationService {
             // The customer already has another active application (partial unique index).
             throw new ConflictException("İstifadəçinin başqa aktiv müraciəti var, bu müraciət açıla bilməz");
         }
-        if (from != BolOdeApplicationStatus.APPROVED && saved.getPaymentId() != null) {
+        if (from == BolOdeApplicationStatus.CANCELLED && saved.getPaymentId() != null) {
             paymentRepository.findById(saved.getPaymentId()).ifPresent(p -> {
                 p.setStatus("PENDING");
                 p.setCallbackProcessed(false);
@@ -511,8 +512,9 @@ public class BolOdeApplicationService {
         List<BolOdeApplicationEvent> events = eventRepository.findByApplicationIdOrderByCreatedAtAscIdAsc(appId);
         for (int i = events.size() - 1; i >= 0; i--) {
             String t = events.get(i).getActionType();
-            if ("REOPENED".equals(t)) {
-                return events.get(i).getFromStatus() == BolOdeApplicationStatus.APPROVED;
+            // A repeated reopen starts from IN_REVIEW, so keep looking back for the APPROVED one.
+            if ("REOPENED".equals(t) && events.get(i).getFromStatus() == BolOdeApplicationStatus.APPROVED) {
+                return true;
             }
             if ("STATUS_CHANGED".equals(t)) {
                 return false;
