@@ -94,7 +94,7 @@ public class BolOdeApplication extends BaseEntity {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
-    /** Set when the application enters DECLINED; the rejection cool-down counts from it. */
+    /** Set when the application enters DECLINED (informational; DECLINED no longer blocks re-applying). */
     @jakarta.persistence.Column(name = "decision_at")
     private Instant decisionAt;
 

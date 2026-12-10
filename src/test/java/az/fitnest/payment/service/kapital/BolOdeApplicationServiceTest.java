@@ -212,6 +212,7 @@ class BolOdeApplicationServiceTest {
         assertEquals(BolOdeApplicationStatus.DECLINED, a.getStatus());
         verify(eventRepository).save(argThat(e -> "ADMIN".equals(e.getActorType())
                 && "Kredit tarixçəsi uyğun deyil".equals(e.getDeclineReason())));
+        verify(notifier).sendPush(eq(USER), eq("Müraciətin təsdiqlənmədi"), any());
     }
 
     @Test
@@ -255,7 +256,26 @@ class BolOdeApplicationServiceTest {
     }
 
     @Test
+    void approvalSendsPush() {
+        BolOdeApplication a = app(BolOdeApplicationStatus.IN_REVIEW);
+        when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
+        when(applicationRepository.save(a)).thenReturn(a);
+        BolOdeAdminUpdateRequest req = new BolOdeAdminUpdateRequest();
+        req.setStatus(BolOdeApplicationStatus.APPROVED);
+
+        service.adminUpdate(11L, 1L, req);
+
+        verify(notifier).sendPush(eq(USER), eq("Müraciətin təsdiqləndi"), any());
+    }
+
+    @Test
     void pushTextIsLocalized() {
+        for (String lang : new String[]{"az", "en", "ru"}) {
+            String approve = BolOdeApplicationService.pushText("approve", lang, "BÖ-1")[1];
+            String decline = BolOdeApplicationService.pushText("decline", lang, "BÖ-1")[1];
+            assertTrue(approve.contains("BÖ-1") && decline.contains("BÖ-1"));
+            assertNotEquals(approve, decline);
+        }
         assertTrue(BolOdeApplicationService.pushText("assign", "ru", "Bronze")[0].contains("подписка"));
         assertTrue(BolOdeApplicationService.pushText("cancel", "en", "BÖ-1")[0].contains("cancelled"));
         assertEquals("Abunəliyin aktivləşdi", BolOdeApplicationService.pushText("assign", "xx", "Bronze")[0]);
@@ -269,7 +289,7 @@ class BolOdeApplicationServiceTest {
 
         service.adminReopen(11L, 1L, " səhv təsdiq ");
 
-        verify(eventRepository).save(argThat(e -> "REOPEN".equals(e.getActionType())
+        verify(eventRepository).save(argThat(e -> "REOPENED".equals(e.getActionType())
                 && "səhv təsdiq".equals(e.getReason())
                 && e.getToStatus() == BolOdeApplicationStatus.IN_REVIEW));
     }
@@ -320,29 +340,28 @@ class BolOdeApplicationServiceTest {
         apps(app(BolOdeApplicationStatus.APPROVED));
         when(subscriptionClient.getActiveSubscription(USER)).thenReturn(
                 az.fitnest.order.grpc.ActiveSubscriptionResponse.newBuilder()
-                        .setSubscriptionStatus("ACTIVE").setExpiresAt("2027-03-15T00:00:00Z").build());
+                        .setSubscriptionStatus("ACTIVE").setRemainingLimit(5).setExpiresAt("2027-03-15T00:00:00Z").build());
         var r = service.statusCheck(USER);
         assertTrue(r.isHasBlockingApplication());
         assertEquals("2027-03-15T00:00:00Z", r.getSubscriptionActiveUntil());
 
+        // both limits exhausted (remaining 0, no home gym) -> new purchase allowed
         when(subscriptionClient.getActiveSubscription(USER)).thenReturn(
-                az.fitnest.order.grpc.ActiveSubscriptionResponse.getDefaultInstance());
+                az.fitnest.order.grpc.ActiveSubscriptionResponse.newBuilder().setSubscriptionStatus("ACTIVE").build());
         assertFalse(service.statusCheck(USER).isHasBlockingApplication());
+
+        // standard limit spent but home gym still open -> still blocks
+        when(subscriptionClient.getActiveSubscription(USER)).thenReturn(
+                az.fitnest.order.grpc.ActiveSubscriptionResponse.newBuilder()
+                        .setSubscriptionStatus("ACTIVE").setHomeGymMode(true).build());
+        assertTrue(service.statusCheck(USER).isHasBlockingApplication());
     }
 
     @Test
-    void statusCheckRecentRejectionBlocksOldOneDoesNot() {
-        BolOdeApplication recent = app(BolOdeApplicationStatus.DECLINED);
-        recent.setUpdatedAt(Instant.now().minus(java.time.Duration.ofDays(18)));
-        apps(recent);
-        var r = service.statusCheck(USER);
-        assertTrue(r.isHasBlockingApplication());
-        assertEquals("REJECTED", r.getStatus());
-        assertEquals(18, r.getDaysSinceRejection());
-
-        BolOdeApplication old = app(BolOdeApplicationStatus.DECLINED);
-        old.setUpdatedAt(Instant.now().minus(java.time.Duration.ofDays(31)));
-        apps(old);
+    void statusCheckDeclinedNeverBlocks() {
+        BolOdeApplication declined = app(BolOdeApplicationStatus.DECLINED);
+        declined.setUpdatedAt(Instant.now());
+        apps(declined);
         assertFalse(service.statusCheck(USER).isHasBlockingApplication());
     }
 

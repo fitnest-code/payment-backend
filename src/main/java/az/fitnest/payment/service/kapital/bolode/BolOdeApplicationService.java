@@ -69,10 +69,6 @@ public class BolOdeApplicationService {
     private final CoinNotificationPublisher notifier;
     private final az.fitnest.payment.client.UserGrpcClient userClient;
 
-    /** Rejection cool-down; bank may change it. */
-    @org.springframework.beans.factory.annotation.Value("${bol-ode.rejection-block-days:30}")
-    private int rejectionBlockDays = 30;
-
     // ------------------------------------------------------------------ user
 
     @Transactional
@@ -166,8 +162,7 @@ public class BolOdeApplicationService {
 
     /**
      * Checkout pre-check. Blocking: any NEW/PENDING/IN_REVIEW; APPROVED only while the user's
-     * subscription is still ACTIVE/FROZEN in order-backend; DECLINED only if it is the latest
-     * application and decided within the cool-down window.
+     * subscription is still ACTIVE/FROZEN with limit left in order-backend. DECLINED never blocks.
      */
     @Transactional(readOnly = true)
     public BolOdeStatusCheckResponse statusCheck(Long userId) {
@@ -187,26 +182,13 @@ public class BolOdeApplicationService {
         if (approved.isPresent()) {
             var sub = subscriptionClient.getActiveSubscription(userId);
             String st = sub.getSubscriptionStatus();
-            // Spent limit (total>0, remaining 0) no longer blocks, per PO.
-            boolean spent = sub.getTotalLimit() > 0 && sub.getRemainingLimit() <= 0;
+            // PO: limits are standard + home gym; a new purchase is allowed only when BOTH are exhausted.
+            boolean spent = sub.getRemainingLimit() <= 0 && !sub.getHomeGymMode();
             if (("ACTIVE".equals(st) || "FROZEN".equals(st)) && !spent) {
                 return BolOdeStatusCheckResponse.builder().hasBlockingApplication(true)
                         .applicationId(String.valueOf(approved.get().getId())).status("APPROVED")
                         .createdAt(approved.get().getCreatedAt())
                         .subscriptionActiveUntil(sub.getExpiresAt().isBlank() ? null : sub.getExpiresAt()).build();
-            }
-        }
-        if (!apps.isEmpty() && apps.get(0).getStatus() == BolOdeApplicationStatus.DECLINED) {
-            BolOdeApplication latest = apps.get(0);
-            Instant decisionAt = latest.getDecisionAt() != null ? latest.getDecisionAt()
-                    : latest.getUpdatedAt() != null ? latest.getUpdatedAt() : latest.getCreatedAt();
-            Instant eligibleAt = decisionAt.plus(Duration.ofDays(rejectionBlockDays));
-            if (Instant.now().isBefore(eligibleAt)) {
-                return BolOdeStatusCheckResponse.builder().hasBlockingApplication(true)
-                        .applicationId(String.valueOf(latest.getId())).status("REJECTED")
-                        .decisionAt(decisionAt)
-                        .daysSinceRejection(Duration.between(decisionAt, Instant.now()).toDays())
-                        .eligibleForNewApplicationAt(eligibleAt).build();
             }
         }
         return BolOdeStatusCheckResponse.builder().hasBlockingApplication(false).build();
@@ -372,18 +354,25 @@ public class BolOdeApplicationService {
         }
         // The note text itself is not copied into the audit message (only that it changed).
         recordEvent(saved.getId(), BolOdeApplicationEvent.ACTOR_ADMIN, adminUserId, from, saved.getStatus(),
-                "Admin yeniləməsi: " + String.join(", ", changes),
+                statusChanged ? "Müraciət yadda saxlanıldı"
+                        : "Admin yeniləməsi: " + String.join(", ", changes),
                 (target == BolOdeApplicationStatus.DECLINED || target == BolOdeApplicationStatus.CANCELLED)
                         ? saved.getDeclineReason() : null,
-                statusChanged ? "STATUS_CHANGE" : "ADMIN_UPDATE", null);
+                statusChanged ? "STATUS_CHANGED" : "ADMIN_UPDATE", null);
         if (reopenedApproved && hasAssignedSubscription(saved.getId())) {
             subscriptionClient.removeAllSubscriptionsOfUser(saved.getUserId());
             recordEvent(saved.getId(), BolOdeApplicationEvent.ACTOR_ADMIN, adminUserId, saved.getStatus(), saved.getStatus(),
                     "Abunəlik müştəri profilindən silindi", null, "SUBSCRIPTION_REMOVED", null);
         }
         // Idempotent by construction: unchanged saves return early above, so no repeat push.
-        if (statusChanged && target == BolOdeApplicationStatus.CANCELLED) {
-            notifyQuietly(saved.getUserId(), "cancel", saved.getDisplayId());
+        String pushKind = !statusChanged ? null : switch (target) {
+            case APPROVED -> "approve";
+            case DECLINED -> "decline";
+            case CANCELLED -> "cancel";
+            default -> null;
+        };
+        if (pushKind != null) {
+            notifyQuietly(saved.getUserId(), pushKind, saved.getDisplayId());
         }
         log.info("[BOL_ODE] admin update displayId={} adminId={} changes={}",
                 saved.getDisplayId(), adminUserId, changes);
@@ -425,7 +414,7 @@ public class BolOdeApplicationService {
             });
         }
         recordEvent(saved.getId(), BolOdeApplicationEvent.ACTOR_ADMIN, adminUserId, from, saved.getStatus(),
-                "Müraciət yenidən açıldı", null, "REOPEN", reason.trim());
+                "Müraciət yenidən açıldı. Səbəb: \"" + reason.trim() + "\"", null, "REOPENED", reason.trim());
         log.info("[BOL_ODE] reopened displayId={} adminId={} from={}", saved.getDisplayId(), adminUserId, from);
         return toAdminDetail(saved);
     }
@@ -449,7 +438,7 @@ public class BolOdeApplicationService {
         // a successful assign would allow a retry to double-assign. Upgrade to an outbox if it bites.
         subscriptionClient.assignBolOdeSubscription(app.getUserId(), app.getPackageId(), app.getOptionId(), app.getPaymentReference());
         recordEvent(id, BolOdeApplicationEvent.ACTOR_ADMIN, adminUserId, app.getStatus(), app.getStatus(),
-                "Abunəlik təyin edildi: " + app.getPackageName() + " · " + app.getDurationMonths() + " ay",
+                "Abunəlik təyin edildi · " + app.getPackageName() + " · " + app.getDurationMonths() + " ay · Birbank — Böl ödə",
                 null, "SUBSCRIPTION_ASSIGNED", null);
         notifyQuietly(app.getUserId(), "assign", app.getPackageName());
         log.info("[BOL_ODE] subscription assigned displayId={} adminId={}", app.getDisplayId(), adminUserId);
@@ -474,15 +463,34 @@ public class BolOdeApplicationService {
 
     public static String[] pushText(String kind, String lang, String arg) {
         boolean cancel = "cancel".equals(kind);
-        return switch (lang == null ? "az" : lang) {
+        String language = lang == null ? "az" : lang;
+        // The decline reason is left out on purpose: the operator may hide it from the customer.
+        if ("approve".equals(kind)) {
+            return switch (language) {
+                case "en" -> new String[]{"Your application was approved",
+                        "Your Böl ödə application " + arg + " was approved."};
+                case "ru" -> new String[]{"Ваша заявка одобрена", "Ваша заявка Böl ödə " + arg + " одобрена."};
+                default -> new String[]{"Müraciətin təsdiqləndi", arg + " nömrəli Böl ödə müraciətin təsdiqləndi."};
+            };
+        }
+        if ("decline".equals(kind)) {
+            return switch (language) {
+                case "en" -> new String[]{"Your application was declined",
+                        "Your Böl ödə application " + arg + " was declined. See the app for details."};
+                case "ru" -> new String[]{"Ваша заявка отклонена",
+                        "Ваша заявка Böl ödə " + arg + " отклонена. Подробности в приложении."};
+                default -> new String[]{"Müraciətin təsdiqlənmədi",
+                        arg + " nömrəli Böl ödə müraciətin təsdiqlənmədi. Ətraflı məlumat tətbiqdədir."};
+            };
+        }
+        return switch (language) {
             case "en" -> cancel
-                    ? new String[]{"Your application was cancelled", "Your Böl ödə application " + arg
-                        + " was cancelled by FitNest. Contact us for more details."}
+                    ? new String[]{"Your application was cancelled", "Contact us for more details."}
                     : new String[]{"Your subscription is active", "Your " + arg
                         + " subscription is now active. You can now use all of FitNest's features."};
             case "ru" -> cancel
                     ? new String[]{"Ваша заявка отменена", "Ваша заявка Böl ödə " + arg
-                        + " была отменена FitNest. Свяжитесь с нами для получения подробностей."}
+                        + " была отменена. Вы можете связаться с колл-центром банка."}
                     : new String[]{"Ваша подписка активирована", "Ваша подписка " + arg
                         + " активирована. Теперь вам доступны все возможности FitNest."};
             default -> cancel
@@ -503,10 +511,10 @@ public class BolOdeApplicationService {
         List<BolOdeApplicationEvent> events = eventRepository.findByApplicationIdOrderByCreatedAtAscIdAsc(appId);
         for (int i = events.size() - 1; i >= 0; i--) {
             String t = events.get(i).getActionType();
-            if ("REOPEN".equals(t)) {
+            if ("REOPENED".equals(t)) {
                 return events.get(i).getFromStatus() == BolOdeApplicationStatus.APPROVED;
             }
-            if ("STATUS_CHANGE".equals(t)) {
+            if ("STATUS_CHANGED".equals(t)) {
                 return false;
             }
         }
