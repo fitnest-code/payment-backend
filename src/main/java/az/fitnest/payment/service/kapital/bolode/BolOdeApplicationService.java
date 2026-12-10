@@ -314,7 +314,7 @@ public class BolOdeApplicationService {
         }
 
         String reason = req.getDeclineReason() != null ? req.getDeclineReason() : app.getDeclineReason();
-        if (target == BolOdeApplicationStatus.DECLINED
+        if ((target == BolOdeApplicationStatus.DECLINED || (statusChanged && target == BolOdeApplicationStatus.CANCELLED))
                 && (reason == null || reason.isBlank())) {
             throw new BadRequestException(target + " statusu üçün declineReason (səbəb) məcburidir");
         }
@@ -382,7 +382,10 @@ public class BolOdeApplicationService {
 
     /** Reopened applications sit in IN_REVIEW as the interim status; the operator then sets the final one. */
     @Transactional
-    public BolOdeAdminDetail adminReopen(Long id, Long adminUserId) {
+    public BolOdeAdminDetail adminReopen(Long id, Long adminUserId, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new BadRequestException("Yenidən açmaq üçün səbəb məcburidir");
+        }
         BolOdeApplication app = applicationRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Böl ödə müraciəti tapılmadı"));
         BolOdeApplicationStatus from = app.getStatus();
@@ -412,7 +415,7 @@ public class BolOdeApplicationService {
             });
         }
         recordEvent(saved.getId(), BolOdeApplicationEvent.ACTOR_ADMIN, adminUserId, from, saved.getStatus(),
-                "Müraciət yenidən açıldı", null, "REOPENED", null);
+                "Müraciət yenidən açıldı. Səbəb: \"" + reason.trim() + "\"", null, "REOPENED", reason.trim());
         log.info("[BOL_ODE] reopened displayId={} adminId={} from={}", saved.getDisplayId(), adminUserId, from);
         return toAdminDetail(saved);
     }
