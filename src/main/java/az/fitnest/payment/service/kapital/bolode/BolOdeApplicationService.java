@@ -241,6 +241,10 @@ public class BolOdeApplicationService {
         if (!BolOdeApplicationStatus.CANCELLABLE.contains(app.getStatus())) {
             throw new ConflictException("Müraciət statusu " + app.getStatus() + " olduğu üçün ləğv edilə bilməz");
         }
+        // Reopened for editing, but the bank already approved it: still not cancellable.
+        if (reopenedFromApproved(id)) {
+            throw new ConflictException("Təsdiqlənmiş müraciət ləğv edilə bilməz");
+        }
         BolOdeApplicationStatus from = app.getStatus();
         app.setStatus(BolOdeApplicationStatus.CANCELLED);
         BolOdeApplication saved = applicationRepository.save(app);
@@ -306,11 +310,12 @@ public class BolOdeApplicationService {
             throw new ConflictException("Status " + from + " olan müraciət dəyişdirilə bilməz");
         }
 
-        // A reopened APPROVED application may only be cancelled (its subscription is then removed).
+        // PO: an approved application is never cancelled or declined (there is no bank refund flow),
+        // so a reopened one can only go back to APPROVED.
         boolean reopenedApproved = statusChanged && from == BolOdeApplicationStatus.IN_REVIEW
                 && reopenedFromApproved(app.getId());
-        if (reopenedApproved && target != BolOdeApplicationStatus.CANCELLED) {
-            throw new ConflictException("Təsdiqlənmiş müraciət yalnız “Ləğv edildi” statusuna keçirilə bilər");
+        if (reopenedApproved && target != BolOdeApplicationStatus.APPROVED) {
+            throw new ConflictException("Təsdiqlənmiş müraciət ləğv və ya rədd edilə bilməz");
         }
 
         String reason = req.getDeclineReason() != null ? req.getDeclineReason() : app.getDeclineReason();
@@ -358,13 +363,9 @@ public class BolOdeApplicationService {
                         ? saved.getDeclineReason() : null,
                 !statusChanged ? "ADMIN_UPDATE"
                         : target == BolOdeApplicationStatus.CANCELLED ? "ADMIN_CANCEL" : "STATUS_CHANGED", null);
-        if (reopenedApproved && hasAssignedSubscription(saved.getId())) {
-            subscriptionClient.removeAllSubscriptionsOfUser(saved.getUserId());
-            recordEvent(saved.getId(), BolOdeApplicationEvent.ACTOR_ADMIN, adminUserId, saved.getStatus(), saved.getStatus(),
-                    "Abunəlik müştəri profilindən silindi", null, "SUBSCRIPTION_REMOVED", null);
-        }
         // Idempotent by construction: unchanged saves return early above, so no repeat push.
-        String pushKind = !statusChanged ? null : switch (target) {
+        // Returning a reopened application to APPROVED must not announce the approval twice.
+        String pushKind = !statusChanged || reopenedApproved ? null : switch (target) {
             case APPROVED -> "approve";
             case DECLINED -> "decline";
             case CANCELLED -> "cancel";

@@ -47,11 +47,6 @@ public class UserSubscriptionGrpcClient {
                 .build());
     }
 
-    public void removeAllSubscriptionsOfUser(Long userId) {
-        stub.removeAllSubscriptionsOfUser(
-                az.fitnest.order.grpc.RemoveAllSubscriptionsOfUserRequest.newBuilder().setUserId(userId).build());
-    }
-
     public az.fitnest.order.grpc.ActiveSubscriptionResponse getActiveSubscription(Long userId) {
         return stub.withDeadlineAfter(2, java.util.concurrent.TimeUnit.SECONDS).getActiveSubscription(
                 az.fitnest.order.grpc.GetActiveSubscriptionRequest.newBuilder().setUserId(userId).build());

@@ -361,9 +361,14 @@ class BolOdeApplicationServiceTest {
         second.setFromStatus(BolOdeApplicationStatus.IN_REVIEW);
         when(eventRepository.findByApplicationIdOrderByCreatedAtAscIdAsc(11L)).thenReturn(java.util.List.of(first, second));
         BolOdeAdminUpdateRequest req = new BolOdeAdminUpdateRequest();
-        req.setStatus(BolOdeApplicationStatus.APPROVED);
-
-        assertThrows(ConflictException.class, () -> service.adminUpdate(11L, 1L, req));
+        for (BolOdeApplicationStatus forbidden : new BolOdeApplicationStatus[]{
+                BolOdeApplicationStatus.CANCELLED, BolOdeApplicationStatus.DECLINED, BolOdeApplicationStatus.PENDING}) {
+            req.setStatus(forbidden);
+            req.setDeclineReason("səbəb");
+            assertThrows(ConflictException.class, () -> service.adminUpdate(11L, 1L, req), forbidden.name());
+        }
+        assertThrows(ConflictException.class, () -> service.cancel(USER, 11L));
+        verify(applicationRepository, never()).save(any());
     }
 
     @Test
