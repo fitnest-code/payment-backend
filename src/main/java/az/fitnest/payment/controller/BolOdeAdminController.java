@@ -54,8 +54,11 @@ public class BolOdeAdminController {
 
     /** Assigns the subscription of an APPROVED application to its customer (409 otherwise). */
     @PostMapping("/{id}/subscription")
-    public BolOdeAdminDetail assignSubscription(@PathVariable Long id, Authentication authentication) {
-        return service.adminAssignSubscription(id, adminId(authentication));
+    public BolOdeAdminDetail assignSubscription(@PathVariable Long id,
+                                                @RequestBody(required = false) BolOdeAssignRequest request,
+                                                Authentication authentication) {
+        return service.adminAssignSubscription(id, adminId(authentication),
+                request == null ? null : request.getPackageId(), request == null ? null : request.getOptionId());
     }
 
     private static Long adminId(Authentication authentication) {

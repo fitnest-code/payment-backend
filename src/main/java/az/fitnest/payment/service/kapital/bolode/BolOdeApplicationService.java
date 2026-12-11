@@ -359,7 +359,8 @@ public class BolOdeApplicationService {
                         : "Admin yeniləməsi: " + String.join(", ", changes),
                 (target == BolOdeApplicationStatus.DECLINED || target == BolOdeApplicationStatus.CANCELLED)
                         ? saved.getDeclineReason() : null,
-                statusChanged ? "STATUS_CHANGED" : "ADMIN_UPDATE", null);
+                !statusChanged ? "ADMIN_UPDATE"
+                        : target == BolOdeApplicationStatus.CANCELLED ? "ADMIN_CANCEL" : "STATUS_CHANGED", null);
         if (reopenedApproved && hasAssignedSubscription(saved.getId())) {
             subscriptionClient.removeAllSubscriptionsOfUser(saved.getUserId());
             recordEvent(saved.getId(), BolOdeApplicationEvent.ACTOR_ADMIN, adminUserId, saved.getStatus(), saved.getStatus(),
@@ -383,21 +384,16 @@ public class BolOdeApplicationService {
     /** Reopened applications sit in IN_REVIEW as the interim status; the operator then sets the final one. */
     @Transactional
     public BolOdeAdminDetail adminReopen(Long id, Long adminUserId, String reason) {
-        if (reason == null || reason.isBlank()) {
-            throw new BadRequestException("Yenidən açmaq üçün səbəb məcburidir");
-        }
         BolOdeApplication app = applicationRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Böl ödə müraciəti tapılmadı"));
         BolOdeApplicationStatus from = app.getStatus();
         if (!REOPENABLE.contains(from)) {
             throw new ConflictException("Status " + from + " olan müraciət yenidən açıla bilməz");
         }
-        // PO: DECLINED is final (customer must re-apply); CANCELLED may reopen only if the customer cancelled.
-        if (from == BolOdeApplicationStatus.CANCELLED && eventRepository.findByApplicationIdOrderByCreatedAtAscIdAsc(id).stream()
-                .filter(e -> e.getToStatus() == BolOdeApplicationStatus.CANCELLED)
-                .reduce((x, y) -> y)
-                .map(e -> !BolOdeApplicationEvent.ACTOR_USER.equals(e.getActorType())).orElse(true)) {
-            throw new ConflictException("Yalnız müştəri tərəfindən ləğv edilmiş müraciət yenidən açıla bilər");
+        // PO: pending / in-review applications reopen without a reason; closed ones need it.
+        String note = reason == null || reason.isBlank() ? null : reason.trim();
+        if (note == null && from != BolOdeApplicationStatus.PENDING && from != BolOdeApplicationStatus.IN_REVIEW) {
+            throw new BadRequestException("Yenidən açmaq üçün səbəb məcburidir");
         }
         app.setStatus(BolOdeApplicationStatus.IN_REVIEW);
         BolOdeApplication saved;
@@ -414,22 +410,36 @@ public class BolOdeApplicationService {
                 paymentRepository.save(p);
             });
         }
-        recordEvent(saved.getId(), BolOdeApplicationEvent.ACTOR_ADMIN, adminUserId, from, saved.getStatus(),
-                "Müraciət yenidən açıldı. Səbəb: \"" + reason.trim() + "\"", null, "REOPENED", reason.trim());
+        recordEvent(saved.getId(), BolOdeApplicationEvent.ACTOR_ADMIN, adminUserId, from, from,
+                "Müraciət yenidən açıldı" + (note == null ? "" : ". Səbəb: \"" + note + "\""), null, "REOPENED", note);
+        if (from != saved.getStatus()) {
+            recordEvent(saved.getId(), BolOdeApplicationEvent.ACTOR_ADMIN, adminUserId, from, saved.getStatus(),
+                    "Status avtomatik “Baxışda” oldu", null, "AUTO_REVIEW_ON_REOPEN", null);
+        }
         log.info("[BOL_ODE] reopened displayId={} adminId={} from={}", saved.getDisplayId(), adminUserId, from);
         return toAdminDetail(saved);
     }
 
     @Transactional
-    public BolOdeAdminDetail adminAssignSubscription(Long id, Long adminUserId) {
+    public BolOdeAdminDetail adminAssignSubscription(Long id, Long adminUserId, Long packageIdOverride, Long optionIdOverride) {
         BolOdeApplication app = applicationRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Böl ödə müraciəti tapılmadı"));
         if (app.getStatus() != BolOdeApplicationStatus.APPROVED) {
             throw new ConflictException("Abunəlik yalnız APPROVED statuslu müraciət üçün təyin edilə bilər");
         }
-        if (app.getPackageId() == null || app.getOptionId() == null) {
+        // PO: the operator may override package/duration in the modal; the payment method stays fixed.
+        boolean override = packageIdOverride != null || optionIdOverride != null;
+        Long packageId = packageIdOverride != null ? packageIdOverride : app.getPackageId();
+        Long optionId = optionIdOverride != null ? optionIdOverride : app.getOptionId();
+        if (packageId == null || optionId == null) {
             throw new BadRequestException("Müraciətdə paket/müddət məlumatı yoxdur");
         }
+        if (override && !packageClient.checkOptionInPackageExists(packageId, optionId)) {
+            throw new BadRequestException("Seçilmiş müddət bu paketə aid deyil");
+        }
+        String packageName = override ? resolvePackageName(packageId, app.getPackageName()) : app.getPackageName();
+        Integer months = override ? Integer.valueOf(packageClient.getOptionDurationMonths(packageId, optionId))
+                : app.getDurationMonths();
         boolean already = eventRepository.findByApplicationIdOrderByCreatedAtAscIdAsc(id).stream()
                 .anyMatch(e -> "SUBSCRIPTION_ASSIGNED".equals(e.getActionType()));
         if (already) {
@@ -437,11 +447,11 @@ public class BolOdeApplicationService {
         }
         // shortcut: gRPC call is not rolled back with the DB tx; a failed event insert after
         // a successful assign would allow a retry to double-assign. Upgrade to an outbox if it bites.
-        subscriptionClient.assignBolOdeSubscription(app.getUserId(), app.getPackageId(), app.getOptionId(), app.getPaymentReference());
+        subscriptionClient.assignBolOdeSubscription(app.getUserId(), packageId, optionId, app.getPaymentReference());
         recordEvent(id, BolOdeApplicationEvent.ACTOR_ADMIN, adminUserId, app.getStatus(), app.getStatus(),
-                "Abunəlik təyin edildi · " + app.getPackageName() + " · " + app.getDurationMonths() + " ay · Birbank — Böl ödə",
+                "Abunəlik təyin edildi · " + packageName + " · " + months + " ay · Birbank — Böl ödə",
                 null, "SUBSCRIPTION_ASSIGNED", null);
-        notifyQuietly(app.getUserId(), "assign", app.getPackageName());
+        notifyQuietly(app.getUserId(), "assign", packageName);
         log.info("[BOL_ODE] subscription assigned displayId={} adminId={}", app.getDisplayId(), adminUserId);
         return toAdminDetail(app);
     }
@@ -516,7 +526,7 @@ public class BolOdeApplicationService {
             if ("REOPENED".equals(t) && events.get(i).getFromStatus() == BolOdeApplicationStatus.APPROVED) {
                 return true;
             }
-            if ("STATUS_CHANGED".equals(t)) {
+            if ("STATUS_CHANGED".equals(t) || "ADMIN_CANCEL".equals(t)) {
                 return false;
             }
         }

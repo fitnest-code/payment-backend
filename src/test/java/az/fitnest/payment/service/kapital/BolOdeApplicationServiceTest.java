@@ -230,6 +230,8 @@ class BolOdeApplicationServiceTest {
 
     @Test
     void reopenRequiresNonBlankReason() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.APPROVED)));
         assertThrows(BadRequestException.class, () -> service.adminReopen(11L, 1L, "  "));
     }
 
@@ -291,8 +293,35 @@ class BolOdeApplicationServiceTest {
         service.adminReopen(11L, 1L, " səhv təsdiq ");
 
         verify(eventRepository).save(argThat(e -> "REOPENED".equals(e.getActionType())
-                && "səhv təsdiq".equals(e.getReason())
+                && "səhv təsdiq".equals(e.getReason())));
+        verify(eventRepository).save(argThat(e -> "AUTO_REVIEW_ON_REOPEN".equals(e.getActionType())
                 && e.getToStatus() == BolOdeApplicationStatus.IN_REVIEW));
+    }
+
+    @Test
+    void adminCancelIsLoggedAsItsOwnAction() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.IN_REVIEW)));
+        when(applicationRepository.save(any(BolOdeApplication.class))).thenAnswer(i -> i.getArgument(0));
+        BolOdeAdminUpdateRequest req = new BolOdeAdminUpdateRequest();
+        req.setStatus(BolOdeApplicationStatus.CANCELLED);
+        req.setDeclineReason("müştəri imtina etdi");
+
+        service.adminUpdate(11L, 1L, req);
+
+        verify(eventRepository).save(argThat(e -> "ADMIN_CANCEL".equals(e.getActionType())
+                && "müştəri imtina etdi".equals(e.getDeclineReason())));
+    }
+
+    @Test
+    void reopenOfInReviewNeedsNoReason() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.IN_REVIEW)));
+        when(applicationRepository.saveAndFlush(any(BolOdeApplication.class))).thenAnswer(i -> i.getArgument(0));
+
+        service.adminReopen(11L, 1L, "");
+
+        verify(eventRepository).save(argThat(e -> "REOPENED".equals(e.getActionType()) && e.getReason() == null));
     }
 
     @Test
@@ -328,7 +357,7 @@ class BolOdeApplicationServiceTest {
     void assignSubscriptionRejectedUnlessApproved() {
         when(applicationRepository.findByIdForUpdate(11L))
                 .thenReturn(Optional.of(app(BolOdeApplicationStatus.IN_REVIEW)));
-        assertThrows(ConflictException.class, () -> service.adminAssignSubscription(11L, 1L));
+        assertThrows(ConflictException.class, () -> service.adminAssignSubscription(11L, 1L, null, null));
         verifyNoInteractions(subscriptionClient);
     }
 
@@ -339,10 +368,27 @@ class BolOdeApplicationServiceTest {
         a.setOptionId(2L);
         when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
 
-        service.adminAssignSubscription(11L, 1L);
+        service.adminAssignSubscription(11L, 1L, null, null);
 
         verify(subscriptionClient).assignBolOdeSubscription(USER, 1L, 2L, null);
         verify(eventRepository).save(argThat(e -> "SUBSCRIPTION_ASSIGNED".equals(e.getActionType())));
+    }
+
+    @Test
+    void assignSubscriptionUsesOverriddenPackage() {
+        BolOdeApplication a = app(BolOdeApplicationStatus.APPROVED);
+        a.setPackageId(1L);
+        a.setOptionId(2L);
+        when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
+
+        assertThrows(BadRequestException.class, () -> service.adminAssignSubscription(11L, 1L, 3L, 4L));
+        verifyNoInteractions(subscriptionClient);
+
+        when(packageClient.checkOptionInPackageExists(3L, 4L)).thenReturn(true);
+        when(packageClient.getOptionDurationMonths(3L, 4L)).thenReturn(6);
+        service.adminAssignSubscription(11L, 1L, 3L, 4L);
+
+        verify(subscriptionClient).assignBolOdeSubscription(USER, 3L, 4L, null);
     }
 
     // ------------------------------------------------------ status-check
