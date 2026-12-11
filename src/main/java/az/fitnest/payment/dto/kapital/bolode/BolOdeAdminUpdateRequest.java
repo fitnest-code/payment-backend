@@ -12,7 +12,6 @@ import lombok.Data;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class BolOdeAdminUpdateRequest {
     private BolOdeApplicationStatus status;
-    private Long assignedAdminUserId;
     private String declineReason;
     private Boolean declineReasonVisibleToCustomer;
     private String internalNote;

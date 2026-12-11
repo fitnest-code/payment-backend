@@ -327,11 +327,6 @@ public class BolOdeApplicationService {
             }
             changes.add("status");
         }
-        if (req.getAssignedAdminUserId() != null
-                && !req.getAssignedAdminUserId().equals(app.getAssignedAdminUserId())) {
-            app.setAssignedAdminUserId(req.getAssignedAdminUserId());
-            changes.add("assignedAdminUserId");
-        }
         if (req.getDeclineReason() != null && !req.getDeclineReason().equals(app.getDeclineReason())) {
             app.setDeclineReason(req.getDeclineReason().isBlank() ? null : req.getDeclineReason().trim());
             changes.add("declineReason");
@@ -349,6 +344,8 @@ public class BolOdeApplicationService {
         if (changes.isEmpty()) {
             return toAdminDetail(app);
         }
+        // PO: the responsible admin is whoever last acted on the application, never picked by hand.
+        app.setAssignedAdminUserId(adminUserId);
         BolOdeApplication saved = applicationRepository.save(app);
         if (statusChanged) {
             syncPayment(saved);
@@ -401,6 +398,7 @@ public class BolOdeApplicationService {
             throw new ConflictException("İstifadəçinin başqa aktiv müraciəti var, bu müraciət açıla bilməz");
         }
         app.setStatus(BolOdeApplicationStatus.IN_REVIEW);
+        app.setAssignedAdminUserId(adminUserId);
         BolOdeApplication saved;
         try {
             saved = applicationRepository.saveAndFlush(app);
@@ -451,6 +449,7 @@ public class BolOdeApplicationService {
         // shortcut: gRPC call is not rolled back with the DB tx; a failed event insert after
         // a successful assign would allow a retry to double-assign. Upgrade to an outbox if it bites.
         subscriptionClient.assignBolOdeSubscription(app.getUserId(), packageId, optionId, app.getPaymentReference());
+        app.setAssignedAdminUserId(adminUserId);
         recordEvent(id, BolOdeApplicationEvent.ACTOR_ADMIN, adminUserId, app.getStatus(), app.getStatus(),
                 "Abunəlik təyin edildi · " + packageName + " · " + months + " ay · Birbank — Böl ödə",
                 null, "SUBSCRIPTION_ASSIGNED", null);

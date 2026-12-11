@@ -321,6 +321,7 @@ class BolOdeApplicationServiceTest {
 
         service.adminUpdate(11L, 1L, req);
 
+        verify(applicationRepository).save(argThat(a -> Long.valueOf(1L).equals(a.getAssignedAdminUserId())));
         verify(eventRepository).save(argThat(e -> "ADMIN_CANCEL".equals(e.getActionType())
                 && "müştəri imtina etdi".equals(e.getDeclineReason())));
     }
