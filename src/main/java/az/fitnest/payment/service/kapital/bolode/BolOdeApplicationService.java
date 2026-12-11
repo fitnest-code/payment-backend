@@ -445,9 +445,7 @@ public class BolOdeApplicationService {
         String packageName = override ? resolvePackageName(packageId, app.getPackageName()) : app.getPackageName();
         Integer months = override ? Integer.valueOf(packageClient.getOptionDurationMonths(packageId, optionId))
                 : app.getDurationMonths();
-        boolean already = eventRepository.findByApplicationIdOrderByCreatedAtAscIdAsc(id).stream()
-                .anyMatch(e -> "SUBSCRIPTION_ASSIGNED".equals(e.getActionType()));
-        if (already) {
+        if (hasAssignedSubscription(id)) {
             throw new ConflictException("Bu müraciət üçün abunəlik artıq təyin edilib");
         }
         // shortcut: gRPC call is not rolled back with the DB tx; a failed event insert after
@@ -517,9 +515,14 @@ public class BolOdeApplicationService {
         };
     }
 
+    /** The latest assign/remove event wins: a removed subscription can be assigned again. */
     private boolean hasAssignedSubscription(Long appId) {
         return eventRepository.findByApplicationIdOrderByCreatedAtAscIdAsc(appId).stream()
-                .anyMatch(e -> "SUBSCRIPTION_ASSIGNED".equals(e.getActionType()));
+                .map(BolOdeApplicationEvent::getActionType)
+                .filter(t -> "SUBSCRIPTION_ASSIGNED".equals(t) || "SUBSCRIPTION_REMOVED".equals(t))
+                .reduce((x, y) -> y)
+                .map("SUBSCRIPTION_ASSIGNED"::equals)
+                .orElse(false);
     }
 
     /** True when the most recent REOPEN/STATUS_CHANGE event is a reopen of an APPROVED application. */

@@ -387,6 +387,24 @@ class BolOdeApplicationServiceTest {
     }
 
     @Test
+    void removedSubscriptionCanBeAssignedAgain() {
+        BolOdeApplication a = app(BolOdeApplicationStatus.APPROVED);
+        a.setPackageId(1L);
+        a.setOptionId(2L);
+        when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
+        BolOdeApplicationEvent assigned = new BolOdeApplicationEvent();
+        assigned.setActionType("SUBSCRIPTION_ASSIGNED");
+        BolOdeApplicationEvent removed = new BolOdeApplicationEvent();
+        removed.setActionType("SUBSCRIPTION_REMOVED");
+        when(eventRepository.findByApplicationIdOrderByCreatedAtAscIdAsc(11L))
+                .thenReturn(java.util.List.of(assigned, removed));
+
+        service.adminAssignSubscription(11L, 1L, null, null);
+
+        verify(subscriptionClient).assignBolOdeSubscription(USER, 1L, 2L, null);
+    }
+
+    @Test
     void assignSubscriptionUsesOverriddenPackage() {
         BolOdeApplication a = app(BolOdeApplicationStatus.APPROVED);
         a.setPackageId(1L);
