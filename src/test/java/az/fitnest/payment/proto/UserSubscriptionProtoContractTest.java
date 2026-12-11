@@ -58,19 +58,24 @@ class UserSubscriptionProtoContractTest {
     }
 
     @Test
-    @DisplayName("AssignSubscriptionToUserRequest keeps user_id=1, plan_id=2, option_id=3, auto_payment_enabled=4")
+    @DisplayName("AssignSubscriptionToUserRequest keeps user_id=1..auto_payment_enabled=4 and payment fields 5..8")
     void testRequestFieldNumbersUnchanged() {
         Descriptors.Descriptor descriptor =
                 UserSubscriptionProto.getDescriptor().findMessageTypeByName("AssignSubscriptionToUserRequest");
         assertNotNull(descriptor);
 
-        assertEquals(4, descriptor.getFields().size());
+        assertEquals(8, descriptor.getFields().size());
+        assertEquals(5, fieldNumber(descriptor, "purchase_payment_provider"));
+        assertEquals(6, fieldNumber(descriptor, "purchase_payment_order_id"));
+        assertEquals(7, fieldNumber(descriptor, "purchase_bnpl_term"));
+        assertEquals(8, fieldNumber(descriptor, "payment_method"));
         assertEquals(1, fieldNumber(descriptor, "user_id"));
         assertEquals(2, fieldNumber(descriptor, "plan_id"));
         assertEquals(3, fieldNumber(descriptor, "option_id"));
         assertEquals(4, fieldNumber(descriptor, "auto_payment_enabled"));
         assertEquals(
-                List.of("user_id", "plan_id", "option_id", "auto_payment_enabled"),
+                List.of("user_id", "plan_id", "option_id", "auto_payment_enabled",
+                        "purchase_payment_provider", "purchase_payment_order_id", "purchase_bnpl_term", "payment_method"),
                 fieldNames(descriptor));
     }
 

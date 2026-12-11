@@ -15,5 +15,7 @@ public class BolOdeHistoryItem {
     private String toStatus;
     private String message;
     private String declineReason;
+    private String actionType;
+    private String reason;
     private Instant createdAt;
 }

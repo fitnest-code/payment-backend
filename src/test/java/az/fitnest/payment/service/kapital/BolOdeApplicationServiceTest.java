@@ -28,6 +28,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Optional;
 
+import az.fitnest.payment.model.entity.BolOdeApplicationEvent;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -49,6 +50,12 @@ class BolOdeApplicationServiceTest {
     private SubscriptionCheckoutService checkoutService;
     @Mock
     private SubscriptionPackageGrpcClient packageClient;
+    @Mock
+    private az.fitnest.payment.client.UserSubscriptionGrpcClient subscriptionClient;
+    @Mock
+    private az.fitnest.payment.service.coin.CoinNotificationPublisher notifier;
+    @Mock
+    private az.fitnest.payment.client.UserGrpcClient userClient;
     @InjectMocks
     private BolOdeApplicationService service;
 
@@ -206,6 +213,7 @@ class BolOdeApplicationServiceTest {
         assertEquals(BolOdeApplicationStatus.DECLINED, a.getStatus());
         verify(eventRepository).save(argThat(e -> "ADMIN".equals(e.getActorType())
                 && "Kredit tarixçəsi uyğun deyil".equals(e.getDeclineReason())));
+        verify(notifier).sendPush(eq(USER), eq("Müraciətin təsdiqlənmədi"), any());
     }
 
     @Test
@@ -216,6 +224,251 @@ class BolOdeApplicationServiceTest {
         req.setStatus(BolOdeApplicationStatus.IN_REVIEW);
 
         assertThrows(ConflictException.class, () -> service.adminUpdate(11L, 1L, req));
+    }
+
+    // ------------------------------------------------- reopen / assign
+
+    @Test
+    void reopenRequiresNonBlankReason() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.APPROVED)));
+        assertThrows(BadRequestException.class, () -> service.adminReopen(11L, 1L, "  "));
+    }
+
+    @Test
+    void reopenRejectsOpenStatus() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.NEW)));
+        assertThrows(ConflictException.class, () -> service.adminReopen(11L, 1L, "səbəb"));
+    }
+
+    @Test
+    void reopenRejectsDeclined() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.DECLINED)));
+        assertThrows(ConflictException.class, () -> service.adminReopen(11L, 1L, "səbəb"));
+    }
+
+    @Test
+    void cancelRequiresReason() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.IN_REVIEW)));
+        BolOdeAdminUpdateRequest req = new BolOdeAdminUpdateRequest();
+        req.setStatus(BolOdeApplicationStatus.CANCELLED);
+        assertThrows(BadRequestException.class, () -> service.adminUpdate(11L, 1L, req));
+    }
+
+    @Test
+    void approvalSendsPush() {
+        BolOdeApplication a = app(BolOdeApplicationStatus.IN_REVIEW);
+        when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
+        when(applicationRepository.save(a)).thenReturn(a);
+        BolOdeAdminUpdateRequest req = new BolOdeAdminUpdateRequest();
+        req.setStatus(BolOdeApplicationStatus.APPROVED);
+
+        service.adminUpdate(11L, 1L, req);
+
+        verify(notifier).sendPush(eq(USER), eq("Müraciətin təsdiqləndi"), any());
+    }
+
+    @Test
+    void pushTextIsLocalized() {
+        for (String lang : new String[]{"az", "en", "ru"}) {
+            String approve = BolOdeApplicationService.pushText("approve", lang, "BÖ-1")[1];
+            String decline = BolOdeApplicationService.pushText("decline", lang, "BÖ-1")[1];
+            assertTrue(approve.contains("BÖ-1") && decline.contains("BÖ-1"));
+            assertNotEquals(approve, decline);
+        }
+        assertTrue(BolOdeApplicationService.pushText("assign", "ru", "Bronze")[0].contains("подписка"));
+        assertTrue(BolOdeApplicationService.pushText("cancel", "en", "BÖ-1")[0].contains("cancelled"));
+        assertEquals("Abunəliyin aktivləşdi", BolOdeApplicationService.pushText("assign", "xx", "Bronze")[0]);
+    }
+
+    @Test
+    void reopenMovesClosedToInReviewAndLogsReason() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.APPROVED)));
+        when(applicationRepository.saveAndFlush(any(BolOdeApplication.class))).thenAnswer(i -> i.getArgument(0));
+
+        service.adminReopen(11L, 1L, " səhv təsdiq ");
+
+        verify(eventRepository).save(argThat(e -> "REOPENED".equals(e.getActionType())
+                && "səhv təsdiq".equals(e.getReason())));
+        verify(eventRepository).save(argThat(e -> "AUTO_REVIEW_ON_REOPEN".equals(e.getActionType())
+                && e.getToStatus() == BolOdeApplicationStatus.IN_REVIEW));
+    }
+
+    @Test
+    void reopenRejectedWhileAnotherApplicationIsActive() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.CANCELLED)));
+        BolOdeApplication other = app(BolOdeApplicationStatus.NEW);
+        other.setId(12L);
+        when(applicationRepository.findFirstByUserIdAndStatusInOrderByCreatedAtDesc(USER, BolOdeApplicationStatus.ACTIVE))
+                .thenReturn(Optional.of(other));
+
+        assertThrows(ConflictException.class, () -> service.adminReopen(11L, 1L, "səbəb"));
+    }
+
+    @Test
+    void adminCancelIsLoggedAsItsOwnAction() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.IN_REVIEW)));
+        when(applicationRepository.save(any(BolOdeApplication.class))).thenAnswer(i -> i.getArgument(0));
+        BolOdeAdminUpdateRequest req = new BolOdeAdminUpdateRequest();
+        req.setStatus(BolOdeApplicationStatus.CANCELLED);
+        req.setDeclineReason("müştəri imtina etdi");
+
+        service.adminUpdate(11L, 1L, req);
+
+        verify(eventRepository).save(argThat(e -> "ADMIN_CANCEL".equals(e.getActionType())
+                && "müştəri imtina etdi".equals(e.getDeclineReason())));
+    }
+
+    @Test
+    void reopenOfInReviewNeedsNoReason() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.IN_REVIEW)));
+        when(applicationRepository.saveAndFlush(any(BolOdeApplication.class))).thenAnswer(i -> i.getArgument(0));
+
+        service.adminReopen(11L, 1L, "");
+
+        verify(eventRepository).save(argThat(e -> "REOPENED".equals(e.getActionType()) && e.getReason() == null));
+    }
+
+    @Test
+    void reopenAllowsInReviewApplication() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.IN_REVIEW)));
+        when(applicationRepository.saveAndFlush(any(BolOdeApplication.class))).thenAnswer(i -> i.getArgument(0));
+
+        service.adminReopen(11L, 1L, "qeyd");
+
+        verify(eventRepository).save(argThat(e -> "REOPENED".equals(e.getActionType())));
+        verifyNoInteractions(paymentRepository);
+    }
+
+    @Test
+    void reopeningTwiceKeepsApprovedCancelOnlyRule() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.IN_REVIEW)));
+        BolOdeApplicationEvent first = new BolOdeApplicationEvent();
+        first.setActionType("REOPENED");
+        first.setFromStatus(BolOdeApplicationStatus.APPROVED);
+        BolOdeApplicationEvent second = new BolOdeApplicationEvent();
+        second.setActionType("REOPENED");
+        second.setFromStatus(BolOdeApplicationStatus.IN_REVIEW);
+        when(eventRepository.findByApplicationIdOrderByCreatedAtAscIdAsc(11L)).thenReturn(java.util.List.of(first, second));
+        BolOdeAdminUpdateRequest req = new BolOdeAdminUpdateRequest();
+        req.setStatus(BolOdeApplicationStatus.APPROVED);
+
+        assertThrows(ConflictException.class, () -> service.adminUpdate(11L, 1L, req));
+    }
+
+    @Test
+    void assignSubscriptionRejectedUnlessApproved() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.IN_REVIEW)));
+        assertThrows(ConflictException.class, () -> service.adminAssignSubscription(11L, 1L, null, null));
+        verifyNoInteractions(subscriptionClient);
+    }
+
+    @Test
+    void assignSubscriptionCallsOrderOnceAndLogsEvent() {
+        BolOdeApplication a = app(BolOdeApplicationStatus.APPROVED);
+        a.setPackageId(1L);
+        a.setOptionId(2L);
+        when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
+
+        service.adminAssignSubscription(11L, 1L, null, null);
+
+        verify(subscriptionClient).assignBolOdeSubscription(USER, 1L, 2L, null);
+        verify(eventRepository).save(argThat(e -> "SUBSCRIPTION_ASSIGNED".equals(e.getActionType())));
+    }
+
+    @Test
+    void removedSubscriptionCanBeAssignedAgain() {
+        BolOdeApplication a = app(BolOdeApplicationStatus.APPROVED);
+        a.setPackageId(1L);
+        a.setOptionId(2L);
+        when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
+        BolOdeApplicationEvent assigned = new BolOdeApplicationEvent();
+        assigned.setActionType("SUBSCRIPTION_ASSIGNED");
+        BolOdeApplicationEvent removed = new BolOdeApplicationEvent();
+        removed.setActionType("SUBSCRIPTION_REMOVED");
+        when(eventRepository.findByApplicationIdOrderByCreatedAtAscIdAsc(11L))
+                .thenReturn(java.util.List.of(assigned, removed));
+
+        service.adminAssignSubscription(11L, 1L, null, null);
+
+        verify(subscriptionClient).assignBolOdeSubscription(USER, 1L, 2L, null);
+    }
+
+    @Test
+    void assignSubscriptionUsesOverriddenPackage() {
+        BolOdeApplication a = app(BolOdeApplicationStatus.APPROVED);
+        a.setPackageId(1L);
+        a.setOptionId(2L);
+        when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
+
+        assertThrows(BadRequestException.class, () -> service.adminAssignSubscription(11L, 1L, 3L, 4L));
+        verifyNoInteractions(subscriptionClient);
+
+        when(packageClient.checkOptionInPackageExists(3L, 4L)).thenReturn(true);
+        when(packageClient.getOptionDurationMonths(3L, 4L)).thenReturn(6);
+        service.adminAssignSubscription(11L, 1L, 3L, 4L);
+
+        verify(subscriptionClient).assignBolOdeSubscription(USER, 3L, 4L, null);
+    }
+
+    // ------------------------------------------------------ status-check
+
+    private void apps(BolOdeApplication... a) {
+        when(applicationRepository.findByUserIdOrderByCreatedAtDesc(USER)).thenReturn(java.util.List.of(a));
+    }
+
+    @Test
+    void statusCheckNoApplicationsNotBlocking() {
+        apps();
+        assertFalse(service.statusCheck(USER).isHasBlockingApplication());
+    }
+
+    @Test
+    void statusCheckInReviewBlocksAsUnderReview() {
+        apps(app(BolOdeApplicationStatus.IN_REVIEW));
+        var r = service.statusCheck(USER);
+        assertTrue(r.isHasBlockingApplication());
+        assertEquals("UNDER_REVIEW", r.getStatus());
+    }
+
+    @Test
+    void statusCheckApprovedBlocksOnlyWhileSubscriptionActive() {
+        apps(app(BolOdeApplicationStatus.APPROVED));
+        when(subscriptionClient.getActiveSubscription(USER)).thenReturn(
+                az.fitnest.order.grpc.ActiveSubscriptionResponse.newBuilder()
+                        .setSubscriptionStatus("ACTIVE").setRemainingLimit(5).setExpiresAt("2027-03-15T00:00:00Z").build());
+        var r = service.statusCheck(USER);
+        assertTrue(r.isHasBlockingApplication());
+        assertEquals("2027-03-15T00:00:00Z", r.getSubscriptionActiveUntil());
+
+        // both limits exhausted (remaining 0, no home gym) -> new purchase allowed
+        when(subscriptionClient.getActiveSubscription(USER)).thenReturn(
+                az.fitnest.order.grpc.ActiveSubscriptionResponse.newBuilder().setSubscriptionStatus("ACTIVE").build());
+        assertFalse(service.statusCheck(USER).isHasBlockingApplication());
+
+        // standard limit spent but home gym still open -> still blocks
+        when(subscriptionClient.getActiveSubscription(USER)).thenReturn(
+                az.fitnest.order.grpc.ActiveSubscriptionResponse.newBuilder()
+                        .setSubscriptionStatus("ACTIVE").setHomeGymMode(true).build());
+        assertTrue(service.statusCheck(USER).isHasBlockingApplication());
+    }
+
+    @Test
+    void statusCheckDeclinedNeverBlocks() {
+        BolOdeApplication declined = app(BolOdeApplicationStatus.DECLINED);
+        declined.setUpdatedAt(Instant.now());
+        apps(declined);
+        assertFalse(service.statusCheck(USER).isHasBlockingApplication());
     }
 
     // ---------------------------------------------------------------- SLA

@@ -48,6 +48,13 @@ public class BolOdeApplicationEvent extends BaseEntity {
     @Column(name = "decline_reason", columnDefinition = "TEXT")
     private String declineReason;
 
+    /** STATUS_CHANGED | ADMIN_UPDATE | REOPENED | SUBSCRIPTION_ASSIGNED | SUBSCRIPTION_REMOVED | CREATED | USER_CANCEL (null on legacy rows). */
+    @Column(name = "action_type", length = 32)
+    private String actionType;
+
+    @Column(name = "reason", columnDefinition = "TEXT")
+    private String reason;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 

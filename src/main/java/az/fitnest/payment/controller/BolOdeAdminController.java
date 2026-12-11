@@ -42,8 +42,27 @@ public class BolOdeAdminController {
     public BolOdeAdminDetail update(@PathVariable Long id,
                                     @RequestBody BolOdeAdminUpdateRequest request,
                                     Authentication authentication) {
-        Long adminId = authentication != null && authentication.getPrincipal() instanceof Long l ? l : null;
-        return service.adminUpdate(id, adminId, request);
+        return service.adminUpdate(id, adminId(authentication), request);
+    }
+
+    @PostMapping("/{id}/reopen")
+    public BolOdeAdminDetail reopen(@PathVariable Long id,
+                                    @RequestBody BolOdeReopenRequest request,
+                                    Authentication authentication) {
+        return service.adminReopen(id, adminId(authentication), request.getReason());
+    }
+
+    /** Assigns the subscription of an APPROVED application to its customer (409 otherwise). */
+    @PostMapping("/{id}/subscription")
+    public BolOdeAdminDetail assignSubscription(@PathVariable Long id,
+                                                @RequestBody(required = false) BolOdeAssignRequest request,
+                                                Authentication authentication) {
+        return service.adminAssignSubscription(id, adminId(authentication),
+                request == null ? null : request.getPackageId(), request == null ? null : request.getOptionId());
+    }
+
+    private static Long adminId(Authentication authentication) {
+        return authentication != null && authentication.getPrincipal() instanceof Long l ? l : null;
     }
 
     @GetMapping("/{id}/history")
