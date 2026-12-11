@@ -329,16 +329,16 @@ public class BolOdeApplicationService {
         }
         if (req.getDeclineReason() != null && !req.getDeclineReason().equals(app.getDeclineReason())) {
             app.setDeclineReason(req.getDeclineReason().isBlank() ? null : req.getDeclineReason().trim());
-            changes.add("declineReason");
+            changes.add("səbəb");
         }
         if (req.getDeclineReasonVisibleToCustomer() != null
                 && !req.getDeclineReasonVisibleToCustomer().equals(app.getDeclineReasonVisibleToCustomer())) {
             app.setDeclineReasonVisibleToCustomer(req.getDeclineReasonVisibleToCustomer());
-            changes.add("declineReasonVisibleToCustomer");
+            changes.add("səbəbin müştəriyə görünməsi");
         }
         if (req.getInternalNote() != null && !req.getInternalNote().equals(app.getInternalNote())) {
             app.setInternalNote(req.getInternalNote());
-            changes.add("internalNote");
+            changes.add("daxili qeyd");
         }
 
         if (changes.isEmpty()) {
