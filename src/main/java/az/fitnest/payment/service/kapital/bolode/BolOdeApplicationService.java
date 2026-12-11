@@ -395,6 +395,11 @@ public class BolOdeApplicationService {
         if (note == null && from != BolOdeApplicationStatus.PENDING && from != BolOdeApplicationStatus.IN_REVIEW) {
             throw new BadRequestException("Yenidən açmaq üçün səbəb məcburidir");
         }
+        // Checked here as well: the partial unique index exists only where the SQL was applied by hand (no Flyway).
+        if (applicationRepository.findFirstByUserIdAndStatusInOrderByCreatedAtDesc(app.getUserId(), BolOdeApplicationStatus.ACTIVE)
+                .filter(other -> !other.getId().equals(app.getId())).isPresent()) {
+            throw new ConflictException("İstifadəçinin başqa aktiv müraciəti var, bu müraciət açıla bilməz");
+        }
         app.setStatus(BolOdeApplicationStatus.IN_REVIEW);
         BolOdeApplication saved;
         try {

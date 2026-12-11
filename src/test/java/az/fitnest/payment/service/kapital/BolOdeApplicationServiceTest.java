@@ -299,6 +299,18 @@ class BolOdeApplicationServiceTest {
     }
 
     @Test
+    void reopenRejectedWhileAnotherApplicationIsActive() {
+        when(applicationRepository.findByIdForUpdate(11L))
+                .thenReturn(Optional.of(app(BolOdeApplicationStatus.CANCELLED)));
+        BolOdeApplication other = app(BolOdeApplicationStatus.NEW);
+        other.setId(12L);
+        when(applicationRepository.findFirstByUserIdAndStatusInOrderByCreatedAtDesc(USER, BolOdeApplicationStatus.ACTIVE))
+                .thenReturn(Optional.of(other));
+
+        assertThrows(ConflictException.class, () -> service.adminReopen(11L, 1L, "səbəb"));
+    }
+
+    @Test
     void adminCancelIsLoggedAsItsOwnAction() {
         when(applicationRepository.findByIdForUpdate(11L))
                 .thenReturn(Optional.of(app(BolOdeApplicationStatus.IN_REVIEW)));
