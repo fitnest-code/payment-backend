@@ -1,0 +1,65 @@
+name: Gradle lockfile
+on:
+  pull_request:
+    paths:
+      - '**/build.gradle'
+      - '**/build.gradle.kts'
+      - '**/settings.gradle*'
+      - '**/gradle.properties'
+      - '.github/workflows/gradle-lockfile.yml'
+permissions: {}
+jobs:
+  generate:
+    name: Generate lockfiles
+    # A fork's branch cannot be pushed to.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    # Gradle runs third-party plugins: this job cannot write to the repository.
+    permissions:
+      contents: read
+    outputs:
+      lockfiles: ${{ steps.pack.outputs.lockfiles }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Write lockfiles
+        run: |
+          bash ./gradlew dependencies --write-locks
+      - name: Pack lockfiles
+        id: pack
+        run: |
+          find . -name gradle.lockfile -print0 | tar --null -T - -cJf "$RUNNER_TEMP/lockfiles.tar.xz"
+          echo "lockfiles=$(base64 < "$RUNNER_TEMP/lockfiles.tar.xz" | tr -d '\n')" >> "$GITHUB_OUTPUT"
+  commit:
+    name: Commit lockfiles
+    needs: generate
+    runs-on: ubuntu-latest
+    # Runs no project code.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+      - name: Commit lockfiles
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          LOCKFILES: ${{ needs.generate.outputs.lockfiles }}
+        run: |
+          printf '%s' "$LOCKFILES" | base64 -d > "$RUNNER_TEMP/lockfiles.tar.xz"
+          for file in gradle.lockfile; do
+            # Only these paths are taken from the archive.
+            if tar -xOf "$RUNNER_TEMP/lockfiles.tar.xz" "./$file" > "$RUNNER_TEMP/lockfile"; then
+              cp "$RUNNER_TEMP/lockfile" "$file"
+              git add "$file"
+            fi
+          done
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git diff --cached --quiet || { git commit -m 'Update Gradle lockfiles'; git push origin "HEAD:$BRANCH"; }
