@@ -125,3 +125,8 @@ tasks.withType(JavaCompile) {
 processResources {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
+
+// Records exact dependency versions in gradle.lockfile.
+dependencyLocking {
+    lockAllConfigurations()
+}
