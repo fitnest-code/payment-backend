@@ -50,19 +50,6 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     List<Payment> findByStatusAndCreatedDateBetween(String status, java.time.LocalDateTime start, java.time.LocalDateTime end);
 
-    /** Dashboard income: SUCCESS cash rails only (excludes FitCoin full checkout). */
-    @Query("""
-            SELECT COALESCE(SUM(p.amount), 0) FROM Payment p
-            WHERE p.status = :status
-              AND p.createdDate BETWEEN :start AND :end
-              AND (p.provider IS NULL OR p.provider <> 'COIN')
-              AND (p.type IS NULL OR p.type <> 'FULL_COIN_PAYMENT')
-            """)
-    Double sumIncomeExcludingFitCoin(
-            @Param("status") String status,
-            @Param("start") java.time.LocalDateTime start,
-            @Param("end") java.time.LocalDateTime end);
-
     @Query("""
             SELECT COALESCE(SUM(p.amount), 0) FROM Payment p
             WHERE p.status = :status AND p.createdDate BETWEEN :start AND :end
@@ -83,20 +70,28 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
             @Param("start") java.time.LocalDateTime start,
             @Param("end") java.time.LocalDateTime end);
 
-    /** Dashboard sparkline: daily income excluding FitCoin. */
+    /**
+     * Dashboard income: SUCCESS cash rails only (excludes FitCoin full checkout). One light read per
+     * payment gives the totals, the daily graph and the split per plan, whose id is in the description.
+     */
     @Query("""
-            SELECT CAST(p.createdDate AS LocalDate), COALESCE(SUM(p.amount), 0)
+            SELECT p.createdDate AS createdDate, p.amount AS amount, p.description AS description
             FROM Payment p
             WHERE p.status = 'SUCCESS'
-              AND p.createdDate BETWEEN :start AND :end
+              AND p.amount IS NOT NULL
+              AND p.createdDate >= :start AND p.createdDate < :end
               AND (p.provider IS NULL OR p.provider <> 'COIN')
               AND (p.type IS NULL OR p.type <> 'FULL_COIN_PAYMENT')
-            GROUP BY CAST(p.createdDate AS LocalDate)
-            ORDER BY CAST(p.createdDate AS LocalDate)
             """)
-    java.util.List<Object[]> sumIncomeByDayExcludingFitCoin(
+    java.util.List<IncomeRow> findIncomeExcludingFitCoin(
             @Param("start") java.time.LocalDateTime start,
             @Param("end") java.time.LocalDateTime end);
+
+    interface IncomeRow {
+        java.time.LocalDateTime getCreatedDate();
+        Double getAmount();
+        String getDescription();
+    }
 
     /** Provider-ə görə ödənişlər (məs: "ABB", "EPOINT") */
     List<Payment> findAllByProvider(String provider);
