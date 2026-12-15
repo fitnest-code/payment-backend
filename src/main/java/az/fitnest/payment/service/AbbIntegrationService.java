@@ -1117,7 +1117,9 @@ public class AbbIntegrationService {
             payment.getTransactionId(),
             ownerName,
             payment.getDescription(),
-            payment.getRrn()
+            payment.getRrn(),
+            payment.getOrderId(),
+            UserPaymentService.bankIdField(payment)
         );
     }
 

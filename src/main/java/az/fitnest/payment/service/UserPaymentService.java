@@ -159,8 +159,13 @@ public class UserPaymentService {
 
                     return az.fitnest.payment.dto.admin.AdminUserPaymentHistoryResponse.builder()
                             .transactionId(payment.getTransactionId())
-                            .orderId(payment.getOrderId())
-                            .dateTime(payment.getCreatedDate() != null ? payment.getCreatedDate().format(formatter) : "N/A")
+                            .orderId(shownOrderId(payment))
+                            .rrn(payment.getRrn())
+                            .bankIdField(bankIdField(payment))
+                            .dateTime(payment.getCreatedDate() != null
+                                    ? payment.getCreatedDate().atZone(java.time.ZoneId.systemDefault())
+                                            .withZoneSameInstant(java.time.ZoneId.of("Asia/Baku")).format(formatter)
+                                    : "N/A")
                             .amount(payment.getAmount() + " " + (payment.getCurrency() != null ? payment.getCurrency() : "AZN"))
                             .paymentMethod(brand)
                             .status(status)
@@ -567,6 +572,23 @@ public class UserPaymentService {
         return baseUrl + "/default.png";
     }
 
+    /** Kapital: order_id repeats our own id, the bank's order id is kept separately. */
+    private static String shownOrderId(Payment payment) {
+        return payment.getProviderOrderId() != null ? payment.getProviderOrderId() : payment.getOrderId();
+    }
+
+    /** The shown id issued by the bank or Epoint; null when there is none (yet). */
+    static String bankIdField(Payment payment) {
+        String transactionId = payment.getTransactionId();
+        return switch (payment.getProvider() == null ? "" : payment.getProvider()) {
+            case "EPOINT" -> transactionId != null && !transactionId.startsWith("COIN-") ? "transactionId" : null;
+            case "ABB" -> transactionId != null ? "transactionId" : null;
+            case "BOB", "ABB_BNPL" -> payment.getOrderId() != null ? "orderId" : null;
+            case "KAPITAL" -> payment.getProviderOrderId() != null ? "orderId" : null;
+            default -> null;
+        };
+    }
+
     private PaymentResponse mapToPaymentResponse(Payment payment) {
         return mapToPaymentResponse(payment, "AZ");
     }
@@ -788,7 +810,9 @@ public class UserPaymentService {
             payment.getTransactionId(),
             ownerName,
             payment.getDescription(),
-            payment.getRrn()
+            payment.getRrn(),
+            shownOrderId(payment),
+            bankIdField(payment)
         );
     }
 

@@ -12,6 +12,12 @@ public record AdminUserPaymentHistoryResponse(
     @Schema(description = "Sifariş ID-si (Order ID)", example = "ORD-12345")
     String orderId,
 
+    @Schema(description = "Bankın əməliyyat nömrəsi (RRN); yalnız bank ödənişi təsdiqlədikdə olur", example = "613210082382")
+    String rrn,
+
+    @Schema(description = "Bankın (və ya Epoint-in) verdiyi nömrənin sahəsi: transactionId, orderId; hər ikisi bizimdirsə null", example = "orderId")
+    String bankIdField,
+
     @Schema(description = "Tarix və saat", example = "25.10.2023 14:30")
     String dateTime,
 

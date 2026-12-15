@@ -138,6 +138,54 @@ class UserPaymentHistoryLookupTest {
                 () -> userPaymentService.getPaymentByTransactionId("tw022249999", 27L));
     }
 
+    @Test
+    void adminHistoryShowsBankOrderIdAndBakuTime() {
+        Payment kapital = payment(1L, 27L, "KAPITAL_PAYMENT", "SUCCESS", "KAPITAL_1_2", "KAPITAL_1_2", "625020306717");
+        kapital.setProviderOrderId("987654");
+        kapital.setCreatedDate(java.time.Instant.parse("2026-12-15T10:26:18Z")
+                .atZone(java.time.ZoneId.systemDefault()).toLocalDateTime());
+        Payment epoint = payment(2L, 27L, "PAYMENT", "SUCCESS", "te022241588", "order-uuid", null);
+        when(paymentRepository.findAllByUserId(27L)).thenReturn(List.of(kapital, epoint));
+
+        var byTransaction = userPaymentService.getUserPaymentHistoryAdmin(27L).stream()
+                .collect(java.util.stream.Collectors.toMap(p -> p.transactionId(), p -> p));
+
+        assertEquals("987654", byTransaction.get("KAPITAL_1_2").orderId());
+        assertEquals("15.12.2026 14:26", byTransaction.get("KAPITAL_1_2").dateTime());
+        assertEquals("625020306717", byTransaction.get("KAPITAL_1_2").rrn());
+        assertEquals("order-uuid", byTransaction.get("te022241588").orderId());
+    }
+
+    @Test
+    void adminPaymentListShowsBankOrderId() {
+        Payment kapital = payment(1L, 27L, "KAPITAL_PAYMENT", "SUCCESS", "KAPITAL_1_2", "KAPITAL_1_2", "625020306717");
+        kapital.setProviderOrderId("987654");
+        when(paymentRepository.findAll()).thenReturn(List.of(kapital));
+
+        assertEquals("987654", userPaymentService.getAllPayments().get(0).orderId());
+    }
+
+    @Test
+    void bankIdFieldNamesTheIdIssuedByTheBank() {
+        assertEquals("transactionId", bankIdField("EPOINT", "te022241588", "ours", null));
+        assertEquals(null, bankIdField("EPOINT", "COIN-ours", "ours", null));
+        assertEquals("transactionId", bankIdField("ABB", "INTREF", "ours", null));
+        assertEquals(null, bankIdField("ABB", null, "ours", null));
+        assertEquals("orderId", bankIdField("BOB", "ours", "bank", null));
+        assertEquals(null, bankIdField("BOB", "ours", null, null));
+        assertEquals("orderId", bankIdField("ABB_BNPL", "ours", "123", null));
+        assertEquals("orderId", bankIdField("KAPITAL", "ours", "ours", "987654"));
+        assertEquals(null, bankIdField("KAPITAL", "ours", "ours", null));
+        assertEquals(null, bankIdField("KAPITAL_BOL_ODE", "BOLODE-1", "BOLODE-1", null));
+    }
+
+    private static String bankIdField(String provider, String transactionId, String orderId, String providerOrderId) {
+        Payment payment = payment(1L, 27L, "PAYMENT", "SUCCESS", transactionId, orderId, null);
+        payment.setProvider(provider);
+        payment.setProviderOrderId(providerOrderId);
+        return UserPaymentService.bankIdField(payment);
+    }
+
     private void stubStored(Payment... payments) {
         stubInLookup(payments);
     }
