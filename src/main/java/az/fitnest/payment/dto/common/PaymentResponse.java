@@ -21,5 +21,8 @@ public record PaymentResponse(
     String transactionId,
     String owner,
     String description,
-    String rrn
+    String rrn,
+    String orderId,
+    /** Which id the bank or Epoint issued: "transactionId", "orderId", or null when both are ours. */
+    String bankIdField
 ) {}
