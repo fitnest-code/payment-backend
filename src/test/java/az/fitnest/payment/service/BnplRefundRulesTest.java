@@ -1,6 +1,11 @@
 package az.fitnest.payment.service;
 
+import az.fitnest.order.grpc.ActiveSubscriptionResponse;
+import az.fitnest.payment.client.SubscriptionPackageGrpcClient;
+import az.fitnest.payment.client.UserSubscriptionGrpcClient;
 import az.fitnest.payment.client.abb.bnpl.AbbBnplProperties;
+import az.fitnest.payment.client.abb.bnpl.AbbBnplRestClient;
+import az.fitnest.payment.dto.abb.bnpl.BnplAbbSubmitResponse;
 import az.fitnest.payment.dto.abb.bnpl.BnplCallbackPayload;
 import az.fitnest.payment.dto.abb.bnpl.BnplInitRequest;
 import az.fitnest.payment.event.PaymentOutboxService;
@@ -10,29 +15,37 @@ import az.fitnest.payment.model.enums.BnplOrderStatus;
 import az.fitnest.payment.repository.AbbBnplCallbackEventRepository;
 import az.fitnest.payment.repository.PaymentRepository;
 import az.fitnest.payment.service.bnpl.BnplPaymentStore;
+import az.fitnest.payment.service.coin.CoinCheckoutHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** PO decisions of 2026-12-15 on BNPL refunds, order access and promo codes. */
+/** PO decisions of 2026-12-15 on BNPL refunds, order access, promo codes and who may buy what. */
 class BnplRefundRulesTest {
 
     private final PaymentRepository payments = mock(PaymentRepository.class);
     private final PaymentSubscriptionService subscriptions = mock(PaymentSubscriptionService.class);
     private final AbbBnplProperties properties = new AbbBnplProperties();
     private final Payment payment = new Payment();
+    private final PaymentOutboxService outbox = mock(PaymentOutboxService.class);
+    private final SubscriptionPackageGrpcClient packages = mock(SubscriptionPackageGrpcClient.class);
+    private final UserSubscriptionGrpcClient userSubscriptions = mock(UserSubscriptionGrpcClient.class);
+    private final AbbBnplRestClient abb = mock(AbbBnplRestClient.class);
     private BnplPaymentStore store;
     private BnplIntegrationService service;
 
@@ -42,9 +55,9 @@ class BnplRefundRulesTest {
         AbbBnplCallbackEventRepository events = mock(AbbBnplCallbackEventRepository.class);
         when(events.save(any())).thenAnswer(call -> call.getArgument(0));
         store = new BnplPaymentStore(payments, events,
-                new ObjectMapper(), mock(PaymentOutboxService.class));
-        service = new BnplIntegrationService(properties, null, store, subscriptions, null, null,
-                new ObjectMapper(), null);
+                new ObjectMapper(), outbox);
+        service = new BnplIntegrationService(properties, abb, store, subscriptions, packages, null,
+                new ObjectMapper(), new CoinCheckoutHelper(null), userSubscriptions);
         payment.setId(1L);
         payment.setUserId(7L);
         payment.setOrderId("2830");
@@ -80,6 +93,7 @@ class BnplRefundRulesTest {
         assertEquals(0, store.readReversedAmount(payment).compareTo(BigDecimal.valueOf(100)));
         assertEquals("SUCCESS", payment.getStatus());
         verify(subscriptions, never()).onPaymentReversed(any());
+        verify(outbox, times(1)).recordPartialReversal(any(), argThat(v -> v.compareTo(BigDecimal.valueOf(100)) == 0));
     }
 
     @Test
@@ -95,5 +109,71 @@ class BnplRefundRulesTest {
 
         assertEquals("BNPL_PROMO_NOT_ALLOWED", assertThrows(BnplPaymentException.class,
                 () -> service.initiate(7L, request)).getErrorCode());
+    }
+
+    @Test
+    void onlyThreeSixAndTwelveMonthPackages() {
+        assertEquals("BNPL_PACKAGE_NOT_ALLOWED", initError(1, subscription("NONE", 0)));
+    }
+
+    @Test
+    void newPurchaseNeedsUsedUpVisits() {
+        assertEquals("BNPL_ACTIVE_SUBSCRIPTION", initError(3, subscription("ACTIVE", 5)));
+        assertEquals("BNPL_ACTIVE_SUBSCRIPTION", initError(3, subscription("FROZEN", 5)));
+    }
+
+    @Test
+    void usedUpSubscriberBuysAtCampaignPriceAndCampaignIsRemembered() {
+        BnplAbbSubmitResponse accepted = new BnplAbbSubmitResponse();
+        accepted.setOrderId(99L);
+        accepted.setStatus("INIT");
+        when(abb.submitOrder(any())).thenReturn(accepted);
+        when(payments.save(any())).thenAnswer(call -> {
+            Payment saved = call.getArgument(0);
+            saved.setId(5L);
+            when(payments.findByIdForUpdate(5L)).thenReturn(Optional.of(saved));
+            return saved;
+        });
+        stubPackage(12, subscription("ACTIVE", 0));
+
+        assertEquals(150d, service.initiate(7L, request()).getAmount());
+
+        verify(abb).submitOrder(argThat(order -> order.getPrice().doubleValue() == 150d));
+        verify(payments, org.mockito.Mockito.atLeastOnce()).save(argThat(
+                p -> p.getDescription().contains("campaignId:camp-1")));
+    }
+
+    @Test
+    void openOrderPrefersTheOneAbbKnows() {
+        Payment duplicate = new Payment();
+        duplicate.setStatus("SUBMIT_UNKNOWN");
+        payment.setStatus("PENDING_USER_ACTION");
+        payment.setCode("IN_PROGRESS");
+        when(payments.findTop20ByProviderAndUserIdAndStatusInAndCreatedDateAfterOrderByCreatedDateDesc(
+                any(), any(), any(), any())).thenReturn(List.of(duplicate, payment), List.of());
+
+        assertEquals("REF", service.findOpen(7L).orElseThrow().getReference());
+        assertEquals(Optional.empty(), service.findOpen(7L));
+    }
+
+    private String initError(int months, ActiveSubscriptionResponse current) {
+        stubPackage(months, current);
+        return assertThrows(BnplPaymentException.class, () -> service.initiate(7L, request())).getErrorCode();
+    }
+
+    private void stubPackage(int months, ActiveSubscriptionResponse current) {
+        when(packages.getOptionPriceCurrency(1L, 2L, 7L)).thenReturn(
+                new SubscriptionPackageGrpcClient.OptionPriceCurrency(150d, "AZN", months, "camp-1"));
+        when(userSubscriptions.getActiveSubscription(7L)).thenReturn(current);
+    }
+
+    private BnplInitRequest request() {
+        return BnplInitRequest.builder().packageId(1L).optionId(2L).fin("ABC1234")
+                .phone("+994501234567").term(properties.getActiveTerms().iterator().next()).build();
+    }
+
+    private static ActiveSubscriptionResponse subscription(String status, int remaining) {
+        return ActiveSubscriptionResponse.newBuilder()
+                .setSubscriptionStatus(status).setRemainingLimit(remaining).build();
     }
 }

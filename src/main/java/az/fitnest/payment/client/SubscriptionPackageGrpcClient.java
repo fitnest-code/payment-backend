@@ -112,7 +112,7 @@ public class SubscriptionPackageGrpcClient {
                 request.setUserId(userId);
             }
             az.fitnest.order.grpc.GetOptionDetailsResponse response = stub.getOptionDetails(request.build());
-            OptionPriceCurrency result = new OptionPriceCurrency(response.getAmount(), response.getCurrency(), response.getDurationMonths());
+            OptionPriceCurrency result = new OptionPriceCurrency(response.getAmount(), response.getCurrency(), response.getDurationMonths(), response.getCampaignId());
             optionCache.put(key, new CacheEntry<>(result, System.currentTimeMillis() + CACHE_TTL_MS));
             return result;
         } catch (Exception e) {
@@ -133,10 +133,16 @@ public class SubscriptionPackageGrpcClient {
         public final double amount;
         public final String currency;
         public final int durationMonths;
+        /** Campaign that set the amount; empty for the normal price. */
+        public final String campaignId;
         public OptionPriceCurrency(double amount, String currency, int durationMonths) {
+            this(amount, currency, durationMonths, "");
+        }
+        public OptionPriceCurrency(double amount, String currency, int durationMonths, String campaignId) {
             this.amount = amount;
             this.currency = currency;
             this.durationMonths = durationMonths;
+            this.campaignId = campaignId;
         }
     }
 }

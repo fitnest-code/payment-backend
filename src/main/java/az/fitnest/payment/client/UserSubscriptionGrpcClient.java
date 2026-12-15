@@ -64,6 +64,12 @@ public class UserSubscriptionGrpcClient {
                 az.fitnest.order.grpc.GetActiveSubscriptionRequest.newBuilder().setUserId(userId).build());
     }
 
+    /** PO: a new purchase is allowed only when both the standard and the home gym visits are used up. */
+    public static boolean blocksNewPurchase(az.fitnest.order.grpc.ActiveSubscriptionResponse sub) {
+        boolean spent = sub.getRemainingLimit() <= 0 && !sub.getHomeGymMode();
+        return java.util.Set.of("ACTIVE", "FROZEN").contains(sub.getSubscriptionStatus()) && !spent;
+    }
+
     public void terminateActiveFreeze(Long subscriptionId) {
         terminateActiveFreeze(subscriptionId, null);
     }

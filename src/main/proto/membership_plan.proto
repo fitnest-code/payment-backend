@@ -103,4 +103,5 @@ message GetOptionDetailsResponse {
   double amount = 1;
   string currency = 2;
   int32 duration_months = 3;
+  string campaign_id = 4; // set when amount is a campaign price
 }

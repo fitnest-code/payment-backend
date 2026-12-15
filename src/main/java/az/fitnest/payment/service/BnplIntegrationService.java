@@ -1,6 +1,7 @@
 package az.fitnest.payment.service;
 
 import az.fitnest.payment.client.SubscriptionPackageGrpcClient;
+import az.fitnest.payment.client.UserSubscriptionGrpcClient;
 import az.fitnest.payment.client.abb.bnpl.AbbBnplProperties;
 import az.fitnest.payment.client.abb.bnpl.AbbBnplRestClient;
 import az.fitnest.payment.dto.abb.bnpl.*;
@@ -30,6 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * ABB BNPL orchestration: submit order, callback handling, status fallback, reverse and
@@ -49,6 +51,8 @@ import java.util.Optional;
 public class BnplIntegrationService {
 
     private static final SecureRandom RANDOM = new SecureRandom();
+    /** PO: package lengths sold with BNPL. Not the credit term, which ABB configures. */
+    private static final Set<Integer> PACKAGE_MONTHS = Set.of(3, 6, 12);
     private static final String REVERSE_LOCK_PREFIX = "bnpl:reverse:";
     private static final String CALLBACK_DEDUPE_PREFIX = "bnpl:callback:";
 
@@ -60,6 +64,7 @@ public class BnplIntegrationService {
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final CoinCheckoutHelper coinCheckoutHelper;
+    private final UserSubscriptionGrpcClient userSubscriptionGrpcClient;
 
     public record CallbackHeaders(String callbackId,
                                   String timestamp,
@@ -89,6 +94,14 @@ public class BnplIntegrationService {
 
         var priceCurrency = subscriptionPackageGrpcClient.getOptionPriceCurrency(
                 request.getPackageId(), request.getOptionId(), userId);
+        if (!PACKAGE_MONTHS.contains(priceCurrency.durationMonths)) {
+            throw new BnplPaymentException("BNPL_PACKAGE_NOT_ALLOWED",
+                    "BNPL yalnız 3, 6 və 12 aylıq paketlər üçün keçərlidir");
+        }
+        if (UserSubscriptionGrpcClient.blocksNewPurchase(userSubscriptionGrpcClient.getActiveSubscription(userId))) {
+            throw new BnplPaymentException("BNPL_ACTIVE_SUBSCRIPTION",
+                    "Yeni abunəliyi yalnız hazırkı abunəliyin giriş limiti bitdikdən sonra ala bilərsən");
+        }
         double originalAmount = priceCurrency.amount;
         boolean useCoins = Boolean.TRUE.equals(request.getIsCoinUsed())
                 || (request.getCoinsToUse() != null && request.getCoinsToUse().compareTo(BigDecimal.ZERO) > 0);
@@ -116,7 +129,7 @@ public class BnplIntegrationService {
         String productName = resolveProductName(request.getPackageId(), request.getOptionId());
         String reference = generateReference();
         String description = paymentStore.buildDescription(
-                request.getPackageId(), request.getOptionId(), productName);
+                request.getPackageId(), request.getOptionId(), productName, priceCurrency.campaignId);
 
         Payment payment = paymentStore.createPending(
                 userId,
@@ -472,6 +485,13 @@ public class BnplIntegrationService {
                 .filter(payment -> payment.getUserId() != null && payment.getUserId().equals(userId))
                 .orElseThrow(() -> new BnplPaymentException("BNPL_ORDER_NOT_FOUND",
                         "BNPL sifarişi tapılmadı"));
+    }
+
+    /** The user's unfinished order, so another device or a reinstalled app can continue it. */
+    public Optional<BnplStatusResponse> findOpen(Long userId) {
+        checkMaintenance();
+        return paymentStore.findOpen(userId)
+                .map(payment -> toStatusResponse(payment, BnplOrderStatus.from(payment.getCode())));
     }
 
     public BnplStatusResponse getLocalStatus(String referenceOrAbbOrderId) {

@@ -182,10 +182,7 @@ public class BolOdeApplicationService {
                 .filter(a -> a.getStatus() == BolOdeApplicationStatus.APPROVED).findFirst();
         if (approved.isPresent()) {
             var sub = subscriptionClient.getActiveSubscription(userId);
-            String st = sub.getSubscriptionStatus();
-            // PO: limits are standard + home gym; a new purchase is allowed only when BOTH are exhausted.
-            boolean spent = sub.getRemainingLimit() <= 0 && !sub.getHomeGymMode();
-            if (("ACTIVE".equals(st) || "FROZEN".equals(st)) && !spent) {
+            if (UserSubscriptionGrpcClient.blocksNewPurchase(sub)) {
                 return BolOdeStatusCheckResponse.builder().hasBlockingApplication(true)
                         .applicationId(String.valueOf(approved.get().getId())).status("APPROVED")
                         .createdAt(approved.get().getCreatedAt())

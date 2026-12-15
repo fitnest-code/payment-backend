@@ -152,6 +152,16 @@ public class BnplPaymentController {
         return ResponseEntity.ok(response);
     }
 
+    @Operation(summary = "İstifadəçinin açıq BNPL sorğusu",
+            description = "Başqa cihazda və ya tətbiq yenidən quraşdırıldıqda davam etmək üçün. "
+                    + "Açıq sorğu yoxdursa 204. Son vəziyyət üçün /status/{reference} çağırılır.")
+    @GetMapping("/api/v2/payment/abb/bnpl/open")
+    public ResponseEntity<BnplStatusResponse> getOpen(Authentication authentication) {
+        return bnplIntegrationService.findOpen(extractUserId(authentication))
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
     @Operation(
             summary = "ABB BNPL callback webhook",
             description = "ABB status dəyişikliklərini HMAC-SHA256 (X-Signature) və ya Basic Auth ilə göndərir. "

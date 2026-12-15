@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -49,6 +50,7 @@ public class PaymentOutboxService {
         payload.put("currency", payment.getCurrency());
         payload.put("provider", payment.getProvider());
         payload.put("status", payment.getStatus());
+        payload.put("code", payment.getCode());
         payload.put("autoPaymentEnabled", payment.getAutoPaymentEnabled());
         payload.put("occurredAt", Instant.now().toString());
 
@@ -81,6 +83,25 @@ public class PaymentOutboxService {
         payload.put("occurredAt", Instant.now().toString());
 
         enqueue(OutboxEventType.PAYMENT_REVERSED, OutboxEventType.TOPIC_PAYMENT_EVENTS,
+                payment.getOrderId(), payload);
+    }
+
+    /** One event per refund; an order can have several, so there is no duplicate check here. */
+    @Transactional(propagation = Propagation.REQUIRED)
+    public void recordPartialReversal(Payment payment, BigDecimal refundedNow) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("eventType", OutboxEventType.PAYMENT_PARTIALLY_REVERSED);
+        payload.put("paymentId", payment.getId());
+        payload.put("orderId", payment.getOrderId());
+        payload.put("transactionId", payment.getTransactionId());
+        payload.put("userId", payment.getUserId());
+        payload.put("amount", refundedNow);
+        payload.put("currency", payment.getCurrency());
+        payload.put("provider", payment.getProvider());
+        payload.put("status", payment.getStatus());
+        payload.put("occurredAt", Instant.now().toString());
+
+        enqueue(OutboxEventType.PAYMENT_PARTIALLY_REVERSED, OutboxEventType.TOPIC_PAYMENT_EVENTS,
                 payment.getOrderId(), payload);
     }
 
