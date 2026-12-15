@@ -2,6 +2,7 @@ package az.fitnest.payment.service;
 
 import az.fitnest.payment.event.PaymentOutboxService;
 import az.fitnest.payment.model.entity.Payment;
+import az.fitnest.payment.service.bnpl.BnplPaymentStore;
 import az.fitnest.payment.service.coin.CoinPaymentProcessor;
 import az.fitnest.payment.util.PaymentPackageRef;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +21,7 @@ public class PaymentSubscriptionService {
 
     private final PaymentOutboxService paymentOutboxService;
     private final CoinPaymentProcessor coinPaymentProcessor;
+    private final BnplPaymentStore bnplPaymentStore;
 
     public void assignFromPaymentDescription(Payment payment) {
         if (payment == null) {
@@ -95,7 +97,11 @@ public class PaymentSubscriptionService {
                         ref.optionId(),
                         autoPaymentEnabled,
                         payment.getOrderId(),
-                        ref.campaignId());
+                        ref.campaignId(),
+                        payment.getProvider(),
+                        payment.getOrderId(),
+                        BnplPaymentStore.PROVIDER.equals(payment.getProvider())
+                                ? bnplPaymentStore.readTerm(payment) : null);
                 log.info("[Subscription] Enqueued assign userId={}, packageId={}, optionId={}, autoPay={}",
                         effectiveUserId, ref.packageId(), ref.optionId(), autoPaymentEnabled);
             } else {
@@ -113,7 +119,8 @@ public class PaymentSubscriptionService {
      * Full reversal: refund the coins spent on the order and record the reversal event.
      *
      * <p>Coin refund is idempotent ({@code REFUND} transaction dedupe). Subscription
-     * revocation lives in order-backend and consumes {@code PAYMENT_REVERSED}; it is not a
+     * revocation lives in order-backend and consumes {@code PAYMENT_REVERSED} (ABB BNPL only:
+     * other providers keep the subscription until the paid period ends); it is not a
      * synchronous call here so a slow consumer cannot block the bank callback.</p>
      */
     @Transactional

@@ -15,11 +15,23 @@ public class UserSubscriptionGrpcClient {
     private UserSubscriptionServiceGrpc.UserSubscriptionServiceBlockingStub stub;
 
     public AssignSubscriptionToUserResponse assignSubscriptionToUser(Long userId, Long planId, Long optionId, Boolean autoPaymentEnabled) {
+        return assignSubscriptionToUser(userId, planId, optionId, autoPaymentEnabled, null, null, null);
+    }
+
+    /** Purchase fields let order-backend find the subscription again when that payment is refunded. */
+    public AssignSubscriptionToUserResponse assignSubscriptionToUser(Long userId, Long planId, Long optionId,
+                                                                     Boolean autoPaymentEnabled,
+                                                                     String purchasePaymentProvider,
+                                                                     String purchasePaymentOrderId,
+                                                                     Integer purchaseBnplTerm) {
         AssignSubscriptionToUserRequest request = AssignSubscriptionToUserRequest.newBuilder()
                 .setUserId(userId)
                 .setPlanId(planId)
                 .setOptionId(optionId)
                 .setAutoPaymentEnabled(autoPaymentEnabled != null ? autoPaymentEnabled : false)
+                .setPurchasePaymentProvider(purchasePaymentProvider != null ? purchasePaymentProvider : "")
+                .setPurchasePaymentOrderId(purchasePaymentOrderId != null ? purchasePaymentOrderId : "")
+                .setPurchaseBnplTerm(purchaseBnplTerm != null ? purchaseBnplTerm : 0)
                 .build();
         log.info("[gRPC] Sending AssignSubscriptionToUser request: userId={}, planId={}, optionId={}, autoPaymentEnabled={}", userId, planId, optionId, autoPaymentEnabled);
         try {

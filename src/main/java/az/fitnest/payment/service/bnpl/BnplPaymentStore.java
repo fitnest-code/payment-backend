@@ -215,6 +215,10 @@ public class BnplPaymentStore {
 
         Map<String, Object> meta = readMeta(payment.getBankResponse());
         meta.put("abbStatus", resolved.name());
+        if (resolved == BnplOrderStatus.REVERSED) {
+            // Refund started in the ABB dashboard: the callback has no amount, REVERSED means all of it.
+            meta.put("reversedAmount", payment.getAmount());
+        }
         payment.setBankResponse(writeMetaMap(meta));
 
         if (resolved.isTerminal()) {

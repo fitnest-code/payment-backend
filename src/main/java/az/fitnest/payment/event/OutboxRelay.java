@@ -121,7 +121,10 @@ public class OutboxRelay {
                     + event.getAggregateId());
         }
 
-        userSubscriptionGrpcClient.assignSubscriptionToUser(userId, packageId, optionId, autoPayment);
+        userSubscriptionGrpcClient.assignSubscriptionToUser(userId, packageId, optionId, autoPayment,
+                payload.path("purchasePaymentProvider").asText(null),
+                payload.path("purchasePaymentOrderId").asText(null),
+                payload.path("purchaseBnplTerm").asInt(0));
         log.info("[Outbox] Subscription assigned for userId={}, orderId={}", userId, event.getAggregateId());
     }
 

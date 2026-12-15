@@ -140,8 +140,12 @@ public class BnplPaymentController {
     @GetMapping({"/payment/abb/bnpl/status/{id}", "/api/v2/payment/abb/bnpl/status/{id}"})
     public ResponseEntity<BnplStatusResponse> getStatus(
             @PathVariable String id,
-            @RequestParam(defaultValue = "true") boolean refresh) {
+            @RequestParam(defaultValue = "true") boolean refresh,
+            Authentication authentication) {
         checkMaintenance("/status");
+        if (authentication.getAuthorities().stream().noneMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()))) {
+            bnplIntegrationService.requireOwner(id, extractUserId(authentication));
+        }
         BnplStatusResponse response = refresh
                 ? bnplIntegrationService.refreshStatus(id)
                 : bnplIntegrationService.getLocalStatus(id);

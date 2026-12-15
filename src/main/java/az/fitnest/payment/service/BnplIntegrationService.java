@@ -466,6 +466,14 @@ public class BnplIntegrationService {
         return toStatusResponse(payment, local);
     }
 
+    /** Someone else's order answers like a missing one, so references cannot be probed. */
+    public void requireOwner(String referenceOrAbbOrderId, Long userId) {
+        findPayment(referenceOrAbbOrderId)
+                .filter(payment -> payment.getUserId() != null && payment.getUserId().equals(userId))
+                .orElseThrow(() -> new BnplPaymentException("BNPL_ORDER_NOT_FOUND",
+                        "BNPL sifarişi tapılmadı"));
+    }
+
     public BnplStatusResponse getLocalStatus(String referenceOrAbbOrderId) {
         Payment payment = findPayment(referenceOrAbbOrderId)
                 .orElseThrow(() -> new BnplPaymentException("BNPL_ORDER_NOT_FOUND",
@@ -623,6 +631,11 @@ public class BnplIntegrationService {
     }
 
     private void applyPartialReversalMeta(Payment payment, int count, Double amount, String raw) {
+        if (count <= paymentStore.readPartialReverseCount(payment)) {
+            // Already recorded (our own partial reverse, or a repeated callback): adding it again
+            // could reach the full amount and cancel a subscription that is still paid for.
+            return;
+        }
         BigDecimal already = paymentStore.readReversedAmount(payment);
         BigDecimal cumulative = already.add(amount != null
                 ? BigDecimal.valueOf(amount)
@@ -751,6 +764,9 @@ public class BnplIntegrationService {
     }
 
     private void validateInitRequest(BnplInitRequest request) {
+        if (!isBlank(request.getPromoCode())) {
+            throw new BnplPaymentException("BNPL_PROMO_NOT_ALLOWED", "BNPL-də promo keçərli deyil");
+        }
         if (request.getFin() == null || request.getFin().isBlank() || request.getFin().trim().length() > 7) {
             throw new BnplPaymentException("BNPL_INVALID_FIN", "FIN maksimum 7 simvol olmalıdır");
         }
@@ -828,6 +844,7 @@ public class BnplIntegrationService {
                 .partialReverseAllowed(completed && remaining.signum() > 0)
                 .retryable(submitUnknown || (status != null && !status.isTerminal()))
                 .submitUnknown(submitUnknown)
+                .bankAppUrl(properties.getBankAppUrl())
                 .build();
     }
 

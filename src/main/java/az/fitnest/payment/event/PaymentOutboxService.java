@@ -108,13 +108,16 @@ public class PaymentOutboxService {
     @Transactional(propagation = Propagation.REQUIRED)
     public void requestSubscriptionAssignment(Long userId, Long packageId, Long optionId,
                                               Boolean autoPaymentEnabled, String orderId) {
-        requestSubscriptionAssignment(userId, packageId, optionId, autoPaymentEnabled, orderId, null);
+        requestSubscriptionAssignment(userId, packageId, optionId, autoPaymentEnabled, orderId, null, null, null, null);
     }
 
     @Transactional(propagation = Propagation.REQUIRED)
     public void requestSubscriptionAssignment(Long userId, Long packageId, Long optionId,
                                               Boolean autoPaymentEnabled, String orderId,
-                                              String campaignId) {
+                                              String campaignId,
+                                              String purchasePaymentProvider,
+                                              String purchasePaymentOrderId,
+                                              Integer purchaseBnplTerm) {
         if (orderId == null || orderId.isBlank()) {
             return;
         }
@@ -130,6 +133,13 @@ public class PaymentOutboxService {
         payload.put("orderId", orderId);
         if (campaignId != null && !campaignId.isBlank()) {
             payload.put("campaignId", campaignId.trim());
+        }
+        if (purchasePaymentProvider != null) {
+            payload.put("purchasePaymentProvider", purchasePaymentProvider);
+            payload.put("purchasePaymentOrderId", purchasePaymentOrderId);
+        }
+        if (purchaseBnplTerm != null) {
+            payload.put("purchaseBnplTerm", purchaseBnplTerm);
         }
 
         // No topic: the relay delivers this one over gRPC to order-backend.

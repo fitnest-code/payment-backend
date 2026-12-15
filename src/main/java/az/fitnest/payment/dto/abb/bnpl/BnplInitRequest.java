@@ -41,6 +41,9 @@ public class BnplInitRequest {
     @NotNull(message = "Kredit müddəti məcburidir")
     private Integer term;
 
+    /** Not valid with BNPL: a non-blank value is rejected with BNPL_PROMO_NOT_ALLOWED. */
+    private String promoCode;
+
     /** Optional coins to apply before sending net price to ABB. */
     private java.math.BigDecimal coinsToUse;
 
