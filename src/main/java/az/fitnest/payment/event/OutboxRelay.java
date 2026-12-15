@@ -3,6 +3,7 @@ package az.fitnest.payment.event;
 import az.fitnest.payment.client.UserSubscriptionGrpcClient;
 import az.fitnest.payment.model.entity.PaymentOutboxEvent;
 import az.fitnest.payment.repository.PaymentOutboxEventRepository;
+import az.fitnest.payment.service.bnpl.BnplPaymentStore;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Counter;
@@ -121,8 +122,16 @@ public class OutboxRelay {
                     + event.getAggregateId());
         }
 
+        String provider = payload.path("purchasePaymentProvider").asText(null);
+        if (BnplPaymentStore.PROVIDER.equals(provider) && outboxRepository.existsByAggregateIdAndEventType(
+                event.getAggregateId(), OutboxEventType.PAYMENT_REVERSED)) {
+            // A delayed assignment must not hand out a subscription that was already refunded.
+            log.warn("[Outbox] Skipped assignment: order {} was fully refunded", event.getAggregateId());
+            return;
+        }
+
         userSubscriptionGrpcClient.assignSubscriptionToUser(userId, packageId, optionId, autoPayment,
-                payload.path("purchasePaymentProvider").asText(null),
+                provider,
                 payload.path("purchasePaymentOrderId").asText(null),
                 payload.path("purchaseBnplTerm").asInt(0));
         log.info("[Outbox] Subscription assigned for userId={}, orderId={}", userId, event.getAggregateId());

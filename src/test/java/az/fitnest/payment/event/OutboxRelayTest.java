@@ -130,6 +130,22 @@ class OutboxRelayTest {
     }
 
     @Test
+    @DisplayName("BNPL order refunded before its assignment was delivered -> no subscription")
+    void testAssignSubscription_SkippedWhenAlreadyRefunded() {
+        PaymentOutboxEvent event = assignmentEvent("""
+                {"userId": 7, "packageId": 100, "optionId": 200, "autoPaymentEnabled": false,
+                 "purchasePaymentProvider": "ABB_BNPL", "purchasePaymentOrderId": "%s"}""".formatted(ORDER_ID));
+        givenDueBatch(event);
+        when(outboxRepository.existsByAggregateIdAndEventType(ORDER_ID, OutboxEventType.PAYMENT_REVERSED))
+                .thenReturn(true);
+
+        relay.relayPendingEvents();
+
+        verifyNoInteractions(userSubscriptionGrpcClient);
+        assertEquals(PaymentOutboxEvent.STATUS_PUBLISHED, event.getStatus());
+    }
+
+    @Test
     @DisplayName("ABSENT userId key is NOT rejected - 0L is forwarded (known gap: guard only sees explicit nulls)")
     void testAssignSubscription_AbsentUserIdKeyForwardsZero() {
         PaymentOutboxEvent event = assignmentEvent("""
