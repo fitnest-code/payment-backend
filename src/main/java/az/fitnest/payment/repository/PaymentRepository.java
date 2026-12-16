@@ -45,6 +45,8 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     List<Payment> findAllByUserId(Long userId);
 
+    List<Payment> findByProviderAndUserIdOrderByCreatedDateDesc(String provider, Long userId);
+
     /** Admin customer list: latest successful payment per user (newest first). */
     List<Payment> findByUserIdInAndStatusOrderByCreatedDateDesc(java.util.Collection<Long> userIds, String status);
 

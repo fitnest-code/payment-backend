@@ -159,6 +159,20 @@ class BnplRefundRulesTest {
         assertEquals(Optional.empty(), service.findOpen(7L));
     }
 
+    @Test
+    void listShowsFinishedRequestsWithPlanNameAndDate() {
+        payment.setBankResponse("{\"productName\":\"Gold - option 7\",\"term\":12}");
+        payment.setCreatedDate(java.time.LocalDateTime.now());
+        when(payments.findByProviderAndUserIdOrderByCreatedDateDesc("ABB_BNPL", 7L)).thenReturn(List.of(payment));
+
+        var item = service.findAll(7L).getFirst();
+
+        assertEquals("Gold", item.getPackageName());
+        assertEquals("COMPLETED", item.getAbbStatus());
+        assertEquals(12, item.getTerm());
+        org.junit.jupiter.api.Assertions.assertNotNull(item.getCreatedAt());
+    }
+
     private String initError(int months, ActiveSubscriptionResponse current) {
         stubPackage(months, current);
         return assertThrows(BnplPaymentException.class, () -> service.initiate(7L, request())).getErrorCode();

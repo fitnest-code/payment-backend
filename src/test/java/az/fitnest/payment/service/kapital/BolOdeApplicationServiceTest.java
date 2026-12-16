@@ -161,7 +161,7 @@ class BolOdeApplicationServiceTest {
             when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
             when(applicationRepository.save(a)).thenReturn(a);
 
-            service.cancel(USER, 11L);
+            service.cancel(USER, 11L, "fikrimi dəyişdim");
 
             assertEquals(BolOdeApplicationStatus.CANCELLED, a.getStatus(), "from " + s);
         }
@@ -172,17 +172,60 @@ class BolOdeApplicationServiceTest {
         for (BolOdeApplicationStatus s : new BolOdeApplicationStatus[]{
                 BolOdeApplicationStatus.APPROVED, BolOdeApplicationStatus.DECLINED, BolOdeApplicationStatus.CANCELLED}) {
             when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(app(s)));
-            assertThrows(ConflictException.class, () -> service.cancel(USER, 11L), "from " + s);
+            assertThrows(ConflictException.class, () -> service.cancel(USER, 11L, "fikrimi dəyişdim"), "from " + s);
         }
         verify(applicationRepository, never()).save(any());
     }
 
     @Test
-    void cancelOfAnotherUsersApplicationLooksNotFound() {
+    void cancelOfAnotherUsersApplicationIsForbidden() {
         when(applicationRepository.findByIdForUpdate(11L))
                 .thenReturn(Optional.of(app(BolOdeApplicationStatus.NEW)));
-        assertThrows(az.fitnest.payment.exception.ResourceNotFoundException.class,
-                () -> service.cancel(999L, 11L));
+        assertThrows(az.fitnest.payment.exception.ForbiddenException.class,
+                () -> service.cancel(999L, 11L, "səbəb"));
+        verify(applicationRepository, never()).save(any());
+    }
+
+    @Test
+    void cancelNeedsAReasonOfAtMostHundredCharacters() {
+        for (String bad : new String[]{null, "", "  \n ", "ə".repeat(101)}) {
+            assertThrows(BadRequestException.class, () -> service.cancel(USER, 11L, bad));
+        }
+        verify(applicationRepository, never()).save(any());
+
+        for (String ok : new String[]{"ə".repeat(100), "😀".repeat(100)}) {
+            BolOdeApplication a = app(BolOdeApplicationStatus.NEW);
+            when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
+            when(applicationRepository.save(a)).thenReturn(a);
+            assertEquals(ok, service.cancel(USER, 11L, ok).getDeclineReason());
+        }
+    }
+
+    @Test
+    void cancelIsAuditedAsTheCustomersWithTheReason() {
+        BolOdeApplication a = app(BolOdeApplicationStatus.IN_REVIEW);
+        a.setDeclineReasonVisibleToCustomer(false);
+        when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
+        when(applicationRepository.save(a)).thenReturn(a);
+
+        assertEquals("artıq ehtiyac yoxdur", service.cancel(USER, 11L, "  artıq ehtiyac yoxdur ").getDeclineReason());
+
+        verify(eventRepository).save(argThat(e -> "CUSTOMER_CANCEL".equals(e.getActionType())
+                && "USER".equals(e.getActorType()) && "artıq ehtiyac yoxdur".equals(e.getReason())
+                && e.getFromStatus() == BolOdeApplicationStatus.IN_REVIEW
+                && e.getToStatus() == BolOdeApplicationStatus.CANCELLED));
+        verify(notifier).sendAdminPush(any(), contains("artıq ehtiyac yoxdur"), eq(java.util.Map.of("targetType", "BOL_ODE", "targetId", "11")));
+        verify(notifier, never()).sendPush(any(), any(), any());
+    }
+
+    @Test
+    void cancelSucceedsWhenAdminsCannotBeNotified() {
+        BolOdeApplication a = app(BolOdeApplicationStatus.NEW);
+        when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
+        when(applicationRepository.save(a)).thenReturn(a);
+        doThrow(new IllegalStateException("kafka")).when(notifier).sendAdminPush(any(), any(), any());
+
+        assertEquals("CANCELLED", service.cancel(USER, 11L, "səbəb").getStatus());
     }
 
     // ----------------------------------------------------------- admin patch
@@ -299,6 +342,18 @@ class BolOdeApplicationServiceTest {
     }
 
     @Test
+    void reopenDropsTheOldCancelReason() {
+        BolOdeApplication a = app(BolOdeApplicationStatus.CANCELLED);
+        a.setDeclineReason("müştərinin səbəbi");
+        when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
+        when(applicationRepository.saveAndFlush(a)).thenReturn(a);
+
+        service.adminReopen(11L, 1L, "müştəri fikrini dəyişdi");
+
+        assertNull(a.getDeclineReason());
+    }
+
+    @Test
     void reopenRejectedWhileAnotherApplicationIsActive() {
         when(applicationRepository.findByIdForUpdate(11L))
                 .thenReturn(Optional.of(app(BolOdeApplicationStatus.CANCELLED)));
@@ -367,7 +422,7 @@ class BolOdeApplicationServiceTest {
             req.setDeclineReason("səbəb");
             assertThrows(ConflictException.class, () -> service.adminUpdate(11L, 1L, req), forbidden.name());
         }
-        assertThrows(ConflictException.class, () -> service.cancel(USER, 11L));
+        assertThrows(ConflictException.class, () -> service.cancel(USER, 11L, "fikrimi dəyişdim"));
         verify(applicationRepository, never()).save(any());
     }
 

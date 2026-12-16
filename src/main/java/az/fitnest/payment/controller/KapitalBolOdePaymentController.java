@@ -73,10 +73,13 @@ public class KapitalBolOdePaymentController {
         return service.getStatus(userId(authentication), id);
     }
 
-    @Operation(summary = "Müraciəti ləğv et (yalnız NEW/PENDING/IN_REVIEW)")
+    @Operation(summary = "Müraciəti ləğv et (yalnız NEW/PENDING/IN_REVIEW)",
+            description = "400: səbəb boşdur və ya 100 simvoldan uzundur. 403: müraciət başqa müştəriyə aiddir. 409: status uyğun deyil.")
     @PostMapping("/{id}/cancel")
-    public BolOdeApplicationResponse cancel(@PathVariable Long id, Authentication authentication) {
-        return service.cancel(userId(authentication), id);
+    public BolOdeApplicationResponse cancel(@PathVariable Long id,
+                                            @RequestBody(required = false) BolOdeCancelRequest request,
+                                            Authentication authentication) {
+        return service.cancel(userId(authentication), id, request == null ? null : request.getReason());
     }
 
     // Same principal convention as BnplPaymentController (Long set by FitnestSecurityFilter).

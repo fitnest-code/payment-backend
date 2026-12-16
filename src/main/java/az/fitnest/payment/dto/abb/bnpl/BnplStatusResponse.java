@@ -43,6 +43,10 @@ public class BnplStatusResponse {
     /** True when the local submit result was never confirmed by ABB. */
     private boolean submitUnknown;
 
+    private String packageName;
+
+    private java.time.Instant createdAt;
+
     /** Opens the customer's BNPL page in the ABB app (link supplied by ABB). */
     private String bankAppUrl;
 }

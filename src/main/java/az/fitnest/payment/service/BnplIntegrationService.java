@@ -494,6 +494,13 @@ public class BnplIntegrationService {
                 .map(payment -> toStatusResponse(payment, BnplOrderStatus.from(payment.getCode())));
     }
 
+    /** All requests of the user, newest first, with the last status we saved. */
+    public List<BnplStatusResponse> findAll(Long userId) {
+        return paymentStore.findAll(userId).stream()
+                .map(payment -> toStatusResponse(payment, BnplOrderStatus.from(payment.getCode())))
+                .toList();
+    }
+
     public BnplStatusResponse getLocalStatus(String referenceOrAbbOrderId) {
         Payment payment = findPayment(referenceOrAbbOrderId)
                 .orElseThrow(() -> new BnplPaymentException("BNPL_ORDER_NOT_FOUND",
@@ -864,6 +871,9 @@ public class BnplIntegrationService {
                 .partialReverseAllowed(completed && remaining.signum() > 0)
                 .retryable(submitUnknown || (status != null && !status.isTerminal()))
                 .submitUnknown(submitUnknown)
+                .packageName(paymentStore.readPackageName(payment))
+                .createdAt(payment.getCreatedDate() == null ? null
+                        : payment.getCreatedDate().atZone(java.time.ZoneId.systemDefault()).toInstant())
                 .bankAppUrl(properties.getBankAppUrl())
                 .build();
     }

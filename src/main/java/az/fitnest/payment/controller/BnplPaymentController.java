@@ -162,6 +162,12 @@ public class BnplPaymentController {
                 .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
+    @Operation(summary = "İstifadəçinin bütün BNPL sorğuları (ən yenidən)")
+    @GetMapping("/api/v2/payment/abb/bnpl/me/list")
+    public java.util.List<BnplStatusResponse> getMyList(Authentication authentication) {
+        return bnplIntegrationService.findAll(extractUserId(authentication));
+    }
+
     @Operation(
             summary = "ABB BNPL callback webhook",
             description = "ABB status dəyişikliklərini HMAC-SHA256 (X-Signature) və ya Basic Auth ilə göndərir. "

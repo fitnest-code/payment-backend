@@ -113,6 +113,11 @@ public class BnplPaymentStore {
     }
 
     @Transactional(readOnly = true)
+    public List<Payment> findAll(Long userId) {
+        return paymentRepository.findByProviderAndUserIdOrderByCreatedDateDesc(PROVIDER, userId);
+    }
+
+    @Transactional(readOnly = true)
     public List<Payment> findStale(List<String> statuses, LocalDateTime before) {
         return paymentRepository.findByProviderAndStatusInAndCreatedDateBefore(PROVIDER, statuses, before);
     }
@@ -370,6 +375,12 @@ public class BnplPaymentStore {
             return n.intValue();
         }
         return null;
+    }
+
+    /** The plan name without the " - option 7" part that only the bank needs. */
+    public String readPackageName(Payment payment) {
+        return readMeta(payment.getBankResponse()).get("productName") instanceof String name
+                ? name.replaceFirst(" - option \\d+$", "") : null;
     }
 
     @SuppressWarnings("unchecked")
