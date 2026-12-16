@@ -115,6 +115,7 @@ public class EpointIntegrationService {
     private final CoinPaymentProcessor coinPaymentProcessor;
     private final PaymentOutboxService paymentOutboxService;
     private final az.fitnest.payment.service.checkout.SubscriptionCheckoutService subscriptionCheckoutService;
+    private final PaymentRefundRecorder refundRecorder;
 
     public EpointResponse initiatePayment(EpointPaymentRequest request, Long userId) {
         log.info("[PaymentInit] (SERVICE ENTRY) userId={}, orderId={}, amount={}, currency={}, description={}, otherAttr={}, publicKey={}",
@@ -392,6 +393,8 @@ public class EpointIntegrationService {
 
     public EpointResponse refundRequest(EpointRefundRequest request) {
         EpointResponse response = epointService.refundRequest(request);
+        paymentRepository.findByTransactionId(request.transactionId()).ifPresent(payment ->
+                refundRecorder.record(payment, request.amount(), "success".equalsIgnoreCase(response.status())));
         if (response.transaction() != null) {
             paymentRepository.findByTransactionId(response.transaction()).ifPresent(payment -> {
                 updatePaymentFromEpointResponse(payment, response);
@@ -410,6 +413,7 @@ public class EpointIntegrationService {
             }
             payment.setMessage(response.message());
             paymentRepository.save(payment);
+            refundRecorder.record(payment, amount, "success".equalsIgnoreCase(response.status()));
         });
         return response;
     }

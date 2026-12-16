@@ -53,4 +53,7 @@ public interface CoinTransactionRepository extends JpaRepository<CoinTransaction
     boolean existsByUserIdAndType(Long userId, CoinTransactionType type);
 
     void deleteByUserId(Long userId);
+
+    @Query("SELECT DISTINCT t.paymentId FROM CoinTransaction t WHERE t.type = 'REFUND' AND t.paymentId IN :paymentIds")
+    java.util.List<Long> findPaymentIdsWithReversedCoins(@Param("paymentIds") java.util.Collection<Long> paymentIds);
 }

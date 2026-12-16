@@ -50,48 +50,29 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     List<Payment> findByStatusAndCreatedDateBetween(String status, java.time.LocalDateTime start, java.time.LocalDateTime end);
 
-    @Query("""
-            SELECT COALESCE(SUM(p.amount), 0) FROM Payment p
-            WHERE p.status = :status AND p.createdDate BETWEEN :start AND :end
-            """)
-    Double sumAmountByStatusAndCreatedDateBetween(
-            @Param("status") String status,
-            @Param("start") java.time.LocalDateTime start,
-            @Param("end") java.time.LocalDateTime end);
-
-    @Query("""
-            SELECT COALESCE(SUM(p.amount), 0) FROM Payment p
-            WHERE p.status = 'SUCCESS'
-              AND p.provider IN :providers
-              AND p.createdDate BETWEEN :start AND :end
-            """)
-    Double sumAmountByProvidersAndCreatedDateBetween(
-            @Param("providers") java.util.Collection<String> providers,
-            @Param("start") java.time.LocalDateTime start,
-            @Param("end") java.time.LocalDateTime end);
-
     /**
-     * Dashboard income: SUCCESS cash rails only (excludes FitCoin full checkout). One light read per
-     * payment gives the totals, the daily graph and the split per plan, whose id is in the description.
+     * Dashboard: payments the bank took, refunded later or not (a full FitCoin checkout takes no money). One whose subscription is still waiting to be
+     * assigned is left out; older payments have no such event any more and count as assigned.
      */
     @Query("""
-            SELECT p.createdDate AS createdDate, p.amount AS amount, p.description AS description
-            FROM Payment p
-            WHERE p.status = 'SUCCESS'
+            SELECT p FROM Payment p
+            WHERE p.status IN ('SUCCESS', 'REFUNDED', 'REVERSED', 'RETURNED')
               AND p.amount IS NOT NULL
-              AND p.createdDate >= :start AND p.createdDate < :end
               AND (p.provider IS NULL OR p.provider <> 'COIN')
               AND (p.type IS NULL OR p.type <> 'FULL_COIN_PAYMENT')
+              AND p.createdDate >= :start AND p.createdDate < :end
+              AND NOT EXISTS (SELECT 1 FROM PaymentOutboxEvent e
+                              WHERE e.aggregateId = p.orderId
+                                AND e.eventType = 'SUBSCRIPTION_ASSIGNMENT_REQUESTED'
+                                AND e.status <> 'PUBLISHED')
             """)
-    java.util.List<IncomeRow> findIncomeExcludingFitCoin(
-            @Param("start") java.time.LocalDateTime start,
-            @Param("end") java.time.LocalDateTime end);
+    List<Payment> findTaken(@Param("start") java.time.LocalDateTime start, @Param("end") java.time.LocalDateTime end);
 
-    interface IncomeRow {
-        java.time.LocalDateTime getCreatedDate();
-        Double getAmount();
-        String getDescription();
-    }
+    @Query("""
+            SELECT p FROM Payment p
+            WHERE p.userId IN :userIds AND p.status IN ('SUCCESS', 'REFUNDED', 'REVERSED', 'RETURNED')
+            """)
+    List<Payment> findTakenFrom(@Param("userIds") java.util.Collection<Long> userIds);
 
     /** Provider-ə görə ödənişlər (məs: "ABB", "EPOINT") */
     List<Payment> findAllByProvider(String provider);

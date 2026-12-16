@@ -73,6 +73,7 @@ public class KapitalIntegrationService {
     private final SubscriptionPackageGrpcClient subscriptionPackageGrpcClient;
     private final CoinCheckoutHelper coinCheckoutHelper;
     private final PaymentSecretEncryption secretEncryption;
+    private final PaymentRefundRecorder refundRecorder;
 
     /**
      * Self reference through the Spring proxy: reconcilePending() is not transactional itself, but
@@ -378,6 +379,7 @@ public class KapitalIntegrationService {
         } catch (KapitalPaymentException e) {
             log.warn("[KAPITAL][Refund] {} failed providerOrderId={}: {}",
                     plan.operation(), payment.getProviderOrderId(), e.getMessage());
+            refundRecorder.record(payment, request.getAmount(), false);
             return KapitalRefundResponse.builder()
                     .orderId(payment.getOrderId())
                     .providerOrderId(payment.getProviderOrderId())
@@ -397,6 +399,7 @@ public class KapitalIntegrationService {
             payment.setMessage("Partial " + plan.operation() + " " + request.getAmount());
             paymentStore.savePayment(payment);
         }
+        refundRecorder.record(payment, request.getAmount(), true);
         log.info("[KAPITAL][Refund] {} ok providerOrderId={}", plan.operation(), payment.getProviderOrderId());
         return KapitalRefundResponse.builder()
                 .orderId(payment.getOrderId())
