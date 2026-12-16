@@ -69,6 +69,7 @@ public class AbbIntegrationService {
     private final UserDisplayNameResolver userDisplayNameResolver;
     private final az.fitnest.payment.client.UserGrpcClient userGrpcClient;
     private final az.fitnest.payment.service.checkout.SubscriptionCheckoutService subscriptionCheckoutService;
+    private final PaymentRefundRecorder refundRecorder;
 
     /** Paylaşılan HTTP client instance (thread-safe, yenidən istifadə edilir) */
     private static final java.net.http.HttpClient HTTP_CLIENT =
@@ -420,6 +421,7 @@ public class AbbIntegrationService {
             paymentRepository.findByOrderId(request.orderId()).ifPresent(payment -> {
                 payment.setStatus("REVERSED");
                 paymentRepository.save(payment);
+                refundRecorder.record(payment, request.amount(), true);
                 log.info("[ABB][TRTYPE=22] Payment status set to REVERSED for orderId={}", request.orderId());
             });
         }
@@ -448,6 +450,7 @@ public class AbbIntegrationService {
             paymentRepository.findByOrderId(request.orderId()).ifPresent(payment -> {
                 payment.setStatus("REFUNDED");
                 paymentRepository.save(payment);
+                refundRecorder.record(payment, request.amount(), true);
                 log.info("[ABB][TRTYPE=24] Payment status set to REFUNDED for orderId={}", request.orderId());
             });
         }

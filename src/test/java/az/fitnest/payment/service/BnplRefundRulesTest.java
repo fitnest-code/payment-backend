@@ -46,6 +46,7 @@ class BnplRefundRulesTest {
     private final SubscriptionPackageGrpcClient packages = mock(SubscriptionPackageGrpcClient.class);
     private final UserSubscriptionGrpcClient userSubscriptions = mock(UserSubscriptionGrpcClient.class);
     private final AbbBnplRestClient abb = mock(AbbBnplRestClient.class);
+    private final PaymentRefundRecorder refunds = mock(PaymentRefundRecorder.class);
     private BnplPaymentStore store;
     private BnplIntegrationService service;
 
@@ -55,7 +56,7 @@ class BnplRefundRulesTest {
         AbbBnplCallbackEventRepository events = mock(AbbBnplCallbackEventRepository.class);
         when(events.save(any())).thenAnswer(call -> call.getArgument(0));
         store = new BnplPaymentStore(payments, events,
-                new ObjectMapper(), outbox);
+                new ObjectMapper(), outbox, refunds);
         service = new BnplIntegrationService(properties, abb, store, subscriptions, packages, null,
                 new ObjectMapper(), new CoinCheckoutHelper(null), userSubscriptions);
         payment.setId(1L);
@@ -77,6 +78,7 @@ class BnplRefundRulesTest {
 
         assertEquals("REVERSED", payment.getStatus());
         assertEquals(0, store.readReversedAmount(payment).compareTo(BigDecimal.valueOf(200)));
+        verify(refunds).record(payment, 200d, true);
     }
 
     @Test
@@ -93,6 +95,7 @@ class BnplRefundRulesTest {
         assertEquals(0, store.readReversedAmount(payment).compareTo(BigDecimal.valueOf(100)));
         assertEquals("SUCCESS", payment.getStatus());
         verify(subscriptions, never()).onPaymentReversed(any());
+        verify(refunds, times(1)).record(payment, 100d, true);
         verify(outbox, times(1)).recordPartialReversal(any(), argThat(v -> v.compareTo(BigDecimal.valueOf(100)) == 0));
     }
 

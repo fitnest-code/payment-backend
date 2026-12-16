@@ -47,6 +47,7 @@ public class BobIntegrationService {
     private final az.fitnest.payment.client.UserGrpcClient userGrpcClient;
     private final CoinCheckoutHelper coinCheckoutHelper;
     private final CoinPaymentProcessor coinPaymentProcessor;
+    private final PaymentRefundRecorder refundRecorder;
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -507,6 +508,7 @@ public class BobIntegrationService {
 
         if ("0".equals(errorCode)) {
             paymentStore.markRefunded(payment);
+            refundRecorder.record(payment, request.getAmount(), true);
             coinPaymentProcessor.onPaymentRefund(payment);
             return BobRefundResponse.builder()
                     .orderId(request.getOrderId())
@@ -515,6 +517,7 @@ public class BobIntegrationService {
                     .build();
         }
 
+        refundRecorder.record(payment, request.getAmount(), false);
         return BobRefundResponse.builder()
                 .orderId(request.getOrderId())
                 .success(false)

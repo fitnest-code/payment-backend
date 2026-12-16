@@ -52,7 +52,7 @@ class KapitalIntegrationServiceTest {
         properties.setErrorRedirectUrl(ERROR_URL);
         service = new KapitalIntegrationService(properties, restClient, paymentStore, new KapitalStatusMapper(),
                 paymentSubscriptionService, packageClient, coinCheckoutHelper,
-                new PaymentSecretEncryption("unit-test-key"));
+                new PaymentSecretEncryption("unit-test-key"), org.mockito.Mockito.mock(PaymentRefundRecorder.class));
     }
 
     private KapitalOrderResponse order(String status, String pmo) throws Exception {

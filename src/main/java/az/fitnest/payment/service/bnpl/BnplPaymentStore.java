@@ -46,6 +46,7 @@ public class BnplPaymentStore {
     private final AbbBnplCallbackEventRepository callbackEventRepository;
     private final ObjectMapper objectMapper;
     private final PaymentOutboxService paymentOutboxService;
+    private final az.fitnest.payment.service.PaymentRefundRecorder refundRecorder;
 
     // ------------------------------------------------------------------ read
 
@@ -224,6 +225,7 @@ public class BnplPaymentStore {
         meta.put("abbStatus", resolved.name());
         if (resolved == BnplOrderStatus.REVERSED) {
             // Refund started in the ABB dashboard: the callback has no amount, REVERSED means all of it.
+            recordRest(payment, BigDecimal.valueOf(payment.getAmount()));
             meta.put("reversedAmount", payment.getAmount());
         }
         payment.setBankResponse(writeMetaMap(meta));
@@ -256,12 +258,22 @@ public class BnplPaymentStore {
         }
         Payment saved = paymentRepository.save(payment);
         paymentOutboxService.recordPartialReversal(saved, refundedNow);
+        refundRecorder.record(saved, refundedNow.doubleValue(), true);
         return saved;
+    }
+
+    /** What this reversal adds to the parts already returned; a repeated callback adds nothing. */
+    private void recordRest(Payment payment, BigDecimal reversedInTotal) {
+        BigDecimal rest = reversedInTotal.subtract(readReversedAmount(payment));
+        if (rest.signum() > 0) {
+            refundRecorder.record(payment, rest.doubleValue(), true);
+        }
     }
 
     @Transactional
     public Payment recordReversal(Long paymentId, BigDecimal reversedAmount, String rawPayload) {
         Payment payment = locked(paymentId);
+        recordRest(payment, reversedAmount != null ? reversedAmount : BigDecimal.valueOf(payment.getAmount()));
         Map<String, Object> meta = readMeta(payment.getBankResponse());
         meta.put("abbStatus", BnplOrderStatus.REVERSED.name());
         meta.put("reversedAmount", reversedAmount != null ? reversedAmount : payment.getAmount());
