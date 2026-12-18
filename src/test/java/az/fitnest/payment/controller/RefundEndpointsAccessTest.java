@@ -21,7 +21,12 @@ class RefundEndpointsAccessTest {
 
     @RestController
     static class Stub {
-        @PostMapping({"/payment/bob/refund", "/payment/kapital/refund",
+        @org.springframework.web.bind.annotation.GetMapping("/payment/abb/action/status/X")
+        String status() {
+            return "ok";
+        }
+
+        @PostMapping({"/payment/abb/action/complete", "/payment/bob/refund", "/payment/kapital/refund",
                 "/payment/abb/action/reverse-online", "/payment/abb/action/reverse-offline"})
         String ok() {
             return "ok";
@@ -46,12 +51,25 @@ class RefundEndpointsAccessTest {
                     .addFilters(context.getBean("springSecurityFilterChain", jakarta.servlet.Filter.class)).build();
 
             for (String path : new String[]{"/payment/bob/refund", "/payment/kapital/refund",
-                    "/payment/abb/action/reverse-online", "/payment/abb/action/reverse-offline"}) {
+                    "/payment/abb/action/reverse-online", "/payment/abb/action/reverse-offline",
+                    "/payment/abb/action/complete"}) {
                 mvc.perform(post(path).header("X-User-Id", "7").header("X-Scopes", "USER"))
                         .andExpect(status().isUnauthorized());
                 mvc.perform(post(path).header("X-User-Id", "1").header("X-Scopes", "ADMIN"))
                         .andExpect(status().isOk());
             }
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                            .get("/payment/abb/action/status/X").header("X-User-Id", "7").header("X-Scopes", "USER"))
+                    .andExpect(status().isUnauthorized());
+        }
+    }
+
+    @Test
+    void abbActionMethodsCarryPreAuthorize() throws Exception {
+        for (String m : new String[]{"completePayment", "onlineReversal", "offlineReversal"}) {
+            org.junit.jupiter.api.Assertions.assertNotNull(AbbPaymentController.class
+                    .getMethod(m, az.fitnest.payment.dto.abb.AbbTransactionActionRequest.class)
+                    .getAnnotation(PreAuthorize.class), m);
         }
     }
 

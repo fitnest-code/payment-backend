@@ -60,8 +60,8 @@ public class SecurityConfig {
                                 "/payment/abb/bnpl/*/partial-reverse", "/api/v2/payment/abb/bnpl/*/partial-reverse")
                         .hasRole("ADMIN")
                         // Card-provider refunds/reversals move money: admin-only as well.
-                        .requestMatchers("/payment/bob/refund", "/payment/kapital/refund",
-                                "/payment/abb/action/reverse-online", "/payment/abb/action/reverse-offline")
+                        // ABB action/** (complete, reversals, status) are operator calls; no customer flow uses them.
+                        .requestMatchers("/payment/bob/refund", "/payment/kapital/refund", "/payment/abb/action/**")
                         .hasRole("ADMIN")
                         .requestMatchers("/payment/abb/bnpl/terms").permitAll()
                         .requestMatchers("/payment/abb/bnpl/terms/detail").permitAll()

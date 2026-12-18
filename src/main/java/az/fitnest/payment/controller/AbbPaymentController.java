@@ -338,6 +338,7 @@ public class AbbPaymentController {
                     "Callback-dən alınmış RRN və INT_REF tələb olunur."
     )
     @PostMapping("/payment/abb/action/complete")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<AbbTransactionActionResponse> completePayment(
             @RequestBody AbbTransactionActionRequest request) {
         log.info("[ABB][Controller] /action/complete called: orderId={}", request.orderId());
@@ -356,6 +357,7 @@ public class AbbPaymentController {
                     "Callback-dən alınmış RRN, INT_REF tələb olunur."
     )
     @PostMapping("/payment/abb/action/reverse-online")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<AbbTransactionActionResponse> onlineReversal(
             @RequestBody AbbTransactionActionRequest request) {
         log.info("[ABB][Controller] /action/reverse-online called: orderId={}", request.orderId());
@@ -374,6 +376,7 @@ public class AbbPaymentController {
                     "Callback-dən alınmış RRN, INT_REF tələb olunur."
     )
     @PostMapping("/payment/abb/action/reverse-offline")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<AbbTransactionActionResponse> offlineReversal(
             @RequestBody AbbTransactionActionRequest request) {
         log.info("[ABB][Controller] /action/reverse-offline called: orderId={}", request.orderId());
@@ -392,6 +395,7 @@ public class AbbPaymentController {
                     "orderId: orijinal ORDER, originalTrtype: orijinal əməliyyatın TRTYPE-ı (məs: '1')."
     )
     @GetMapping("/payment/abb/action/status/{orderId}")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<AbbTransactionActionResponse> getTransactionStatus(
             @PathVariable String orderId,
             @RequestParam(defaultValue = "1") String originalTrtype) {
