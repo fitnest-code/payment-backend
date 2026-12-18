@@ -1,5 +1,6 @@
 package az.fitnest.payment.controller;
 
+import az.fitnest.payment.util.SubscriptionTier;
 import az.fitnest.payment.client.SubscriptionPackageGrpcClient;
 import az.fitnest.payment.model.entity.Payment;
 import az.fitnest.payment.repository.PaymentRepository;
@@ -83,7 +84,7 @@ public class PaymentReportController {
             try {
                 var nameInfos = subscriptionPackageGrpcClient.getPackageNamesByIds(new ArrayList<>(packageIds));
                 for (var info : nameInfos) {
-                    packageNamesMap.put(info.getPackageId(), info.getName().toLowerCase());
+                    packageNamesMap.put(info.getPackageId(), info.getName());
                 }
             } catch (Exception ex) {
                 log.warn("Failed to resolve package names in payment-backend: {}", ex.getMessage());
@@ -110,11 +111,7 @@ public class PaymentReportController {
             String tier = "bronze"; // default fallback
             if (pkgId != null) {
                 String resolved = packageNamesMap.get(pkgId);
-                if (resolved != null) {
-                    if (resolved.contains("silver")) tier = "silver";
-                    else if (resolved.contains("gold")) tier = "gold";
-                    else if (resolved.contains("platinum")) tier = "platinum";
-                }
+                tier = SubscriptionTier.fromName(resolved).map(SubscriptionTier::code).orElse(tier);
             }
 
             double amt = p.getAmount() != null ? p.getAmount() : 0.0;
