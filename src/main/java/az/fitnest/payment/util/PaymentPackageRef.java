@@ -38,16 +38,29 @@ public final class PaymentPackageRef {
     public static String appendToDescription(String requestDescription, Long packageId, Long optionId,
                                              String campaignId) {
         String packageDesc = encode(packageId, optionId, campaignId);
-        if (requestDescription == null || requestDescription.isBlank()) {
-            return packageDesc;
+        // The client-supplied text can carry its own "packageId:" tokens; drop them so only the
+        // server-validated reference decides which subscription is created.
+        String clean = stripRefTokens(requestDescription);
+        return clean.isBlank() ? packageDesc : clean + "," + packageDesc;
+    }
+
+    /** Removes packageId/optionId/campaignId parts from free text. */
+    public static String stripRefTokens(String text) {
+        if (text == null) {
+            return "";
         }
-        if (!requestDescription.contains("packageId:")) {
-            return requestDescription + "," + packageDesc;
+        StringBuilder out = new StringBuilder();
+        for (String part : text.split(",")) {
+            String t = part.trim();
+            if (t.startsWith("packageId:") || t.startsWith("optionId:") || t.startsWith("campaignId:") || t.isEmpty()) {
+                continue;
+            }
+            if (out.length() > 0) {
+                out.append(',');
+            }
+            out.append(part);
         }
-        if (campaignId != null && !campaignId.isBlank() && !requestDescription.contains("campaignId:")) {
-            return requestDescription + ",campaignId:" + campaignId.trim();
-        }
-        return requestDescription;
+        return out.toString();
     }
 
     /**

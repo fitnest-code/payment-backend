@@ -64,7 +64,7 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     @Query(value = """
             SELECT CAST(EXTRACT(YEAR FROM created_date) AS int) AS year,
                    CAST(EXTRACT(MONTH FROM created_date) AS int) AS month,
-                   CAST(substring(description from 'packageId:\\s*([0-9]+)') AS bigint) AS packageId,
+                   CAST(substring(description from '(?:^|,)\\s*packageId:\\s*([0-9]{1,18})(?![0-9])') AS bigint) AS packageId,
                    COALESCE(SUM(amount), 0) AS total
             FROM payments
             WHERE status = 'SUCCESS' AND created_date >= :start AND created_date <= :end
