@@ -144,11 +144,4 @@ public class PaymentSubscriptionService {
         log.info("[Payment] Enqueued FAILED outcome orderId={}, provider={}, status={}",
                 payment.getOrderId(), payment.getProvider(), payment.getStatus());
     }
-
-    /** @deprecated Prefer outbox path via {@link #onPaymentSucceeded}; kept for rare direct tests. */
-    @Deprecated
-    public void assign(Long userId, Long packageId, Long optionId, boolean autoPaymentEnabled) {
-        paymentOutboxService.requestSubscriptionAssignment(
-                userId, packageId, optionId, autoPaymentEnabled, "manual-" + userId);
-    }
 }
