@@ -24,7 +24,6 @@ public class CoinPaymentProcessor {
 
     private final CoinWalletService coinWalletService;
     private final CoinTransactionRepository coinTransactionRepository;
-    private final az.fitnest.payment.client.UserSubscriptionGrpcClient userSubscriptionGrpcClient;
 
     @Transactional
     public void onPaymentSuccess(Payment payment) {
@@ -65,8 +64,6 @@ public class CoinPaymentProcessor {
         }
 
         BigDecimal coinsUsed = payment.getCoinsUsed() != null ? payment.getCoinsUsed() : BigDecimal.ZERO;
-        BigDecimal netPaid = toAzn(payment.getAmount());
-
         BigDecimal coinsEarned = coinTransactionRepository
                 .findByUserIdAndOrderIdAndTypeIn(
                         payment.getUserId(),
@@ -75,13 +72,8 @@ public class CoinPaymentProcessor {
                 .stream()
                 .findFirst()
                 .map(tx -> tx.getAmount() != null ? tx.getAmount() : BigDecimal.ZERO)
-                .orElseGet(() -> {
-                    var settings = coinWalletService.getSettings();
-                    BigDecimal earnRate = settings.getEarnRateAznToCoin() != null
-                            ? settings.getEarnRateAznToCoin()
-                            : BigDecimal.ONE;
-                    return netPaid.multiply(earnRate).setScale(2, RoundingMode.HALF_UP);
-                });
+                // No EARN row means nothing was given: never guess a rate and claw back coins that never existed.
+                .orElse(BigDecimal.ZERO);
 
         coinWalletService.processRefundCoins(
                 payment.getUserId(),
@@ -89,13 +81,6 @@ public class CoinPaymentProcessor {
                 payment.getId(),
                 coinsUsed,
                 coinsEarned);
-        // BRD: refund/cancel must terminate any ACTIVE freeze for this member (best-effort by userId)
-        try {
-            userSubscriptionGrpcClient.terminateActiveFreeze(null, payment.getUserId());
-        } catch (Exception e) {
-            log.error("[Coin] Failed to terminate freeze on refund orderId={} userId={}: {}",
-                    payment.getOrderId(), payment.getUserId(), e.getMessage());
-        }
         log.info("[Coin] Processed refund orderId={} restoreCoins={} revokeEarned={}",
                 payment.getOrderId(), coinsUsed, coinsEarned);
     }

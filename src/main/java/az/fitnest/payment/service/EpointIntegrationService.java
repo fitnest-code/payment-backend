@@ -31,7 +31,6 @@ import az.fitnest.payment.client.UserGrpcClient;
 import az.fitnest.payment.client.epoint.EpointHttpClient;
 import az.fitnest.payment.service.checkout.SubscriptionCheckoutService;
 import az.fitnest.payment.service.coin.CoinCheckoutHelper;
-import az.fitnest.payment.service.coin.CoinPaymentProcessor;
 import az.fitnest.payment.event.PaymentOutboxService;
 import az.fitnest.payment.util.EpointTransactionIds;
 import az.fitnest.payment.util.PaymentPackageRef;
@@ -112,7 +111,6 @@ public class EpointIntegrationService {
     private final UserGrpcClient userGrpcClient;
     private final EpointHttpClient httpClient;
     private final CoinCheckoutHelper coinCheckoutHelper;
-    private final CoinPaymentProcessor coinPaymentProcessor;
     private final PaymentOutboxService paymentOutboxService;
     private final az.fitnest.payment.service.checkout.SubscriptionCheckoutService subscriptionCheckoutService;
     private final PaymentRefundRecorder refundRecorder;
@@ -409,7 +407,7 @@ public class EpointIntegrationService {
         paymentRepository.findByTransactionId(transactionId).ifPresent(payment -> {
             if ("success".equalsIgnoreCase(response.status())) {
                 payment.setStatus("REVERSED");
-                coinPaymentProcessor.onPaymentRefund(payment);
+                paymentSubscriptionService.onPaymentReversed(payment); // coins back + PAYMENT_REVERSED event
             }
             payment.setMessage(response.message());
             paymentRepository.save(payment);

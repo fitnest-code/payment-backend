@@ -13,7 +13,6 @@ import az.fitnest.payment.service.bob.BobCardService;
 import az.fitnest.payment.service.bob.BobPaymentStore;
 import az.fitnest.payment.service.bob.BobStatusMapper;
 import az.fitnest.payment.service.coin.CoinCheckoutHelper;
-import az.fitnest.payment.service.coin.CoinPaymentProcessor;
 import az.fitnest.payment.util.PaymentPackageRef;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -46,7 +45,6 @@ public class BobIntegrationService {
     private final StringRedisTemplate redisTemplate;
     private final az.fitnest.payment.client.UserGrpcClient userGrpcClient;
     private final CoinCheckoutHelper coinCheckoutHelper;
-    private final CoinPaymentProcessor coinPaymentProcessor;
     private final PaymentRefundRecorder refundRecorder;
 
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -509,7 +507,7 @@ public class BobIntegrationService {
         if ("0".equals(errorCode)) {
             paymentStore.markRefunded(payment);
             refundRecorder.record(payment, request.getAmount(), true);
-            coinPaymentProcessor.onPaymentRefund(payment);
+            paymentSubscriptionService.onPaymentReversed(payment); // coins back + PAYMENT_REVERSED event
             return BobRefundResponse.builder()
                     .orderId(request.getOrderId())
                     .success(true)

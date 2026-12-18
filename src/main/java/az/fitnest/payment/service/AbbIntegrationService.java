@@ -422,6 +422,7 @@ public class AbbIntegrationService {
                 payment.setStatus("REVERSED");
                 paymentRepository.save(payment);
                 refundRecorder.record(payment, request.amount(), true);
+                paymentSubscriptionService.onPaymentReversed(payment);
                 log.info("[ABB][TRTYPE=22] Payment status set to REVERSED for orderId={}", request.orderId());
             });
         }
@@ -451,6 +452,7 @@ public class AbbIntegrationService {
                 payment.setStatus("REFUNDED");
                 paymentRepository.save(payment);
                 refundRecorder.record(payment, request.amount(), true);
+                paymentSubscriptionService.onPaymentReversed(payment);
                 log.info("[ABB][TRTYPE=24] Payment status set to REFUNDED for orderId={}", request.orderId());
             });
         }

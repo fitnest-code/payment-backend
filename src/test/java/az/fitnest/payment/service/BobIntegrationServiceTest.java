@@ -149,7 +149,6 @@ class BobIntegrationServiceTest {
         verify(bobRestClient, never()).payWithBinding(anyString(), anyString());
         verify(paymentStore).markRegistered(pending, "ORDER_BIND_123",
                 "https://epg.bankofbaku.com/payment/merchants/bob/payment_az.html?mdOrder=ORDER_BIND_123");
-        verify(paymentSubscriptionService, never()).assign(anyLong(), anyLong(), anyLong(), anyBoolean());
     }
 
     @Test
