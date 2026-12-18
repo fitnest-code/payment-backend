@@ -50,6 +50,33 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     /** Admin customer list: latest successful payment per user (newest first). */
     List<Payment> findByUserIdInAndStatusOrderByCreatedDateDesc(java.util.Collection<Long> userIds, String status);
 
+    /** One row of the income report: successful money per calendar month and package (packageId parsed from the description). */
+    interface IncomeRow {
+        Integer getYear();
+
+        Integer getMonth();
+
+        Long getPackageId();
+
+        Double getTotal();
+    }
+
+    @Query(value = """
+            SELECT CAST(EXTRACT(YEAR FROM created_date) AS int) AS year,
+                   CAST(EXTRACT(MONTH FROM created_date) AS int) AS month,
+                   CAST(substring(description from 'packageId:\\s*([0-9]+)') AS bigint) AS packageId,
+                   COALESCE(SUM(amount), 0) AS total
+            FROM payments
+            WHERE status = 'SUCCESS' AND created_date >= :start AND created_date <= :end
+            GROUP BY 1, 2, 3
+            ORDER BY 1, 2
+            """, nativeQuery = true)
+    List<IncomeRow> sumSuccessByMonthAndPackage(@Param("start") java.time.LocalDateTime start,
+                                                @Param("end") java.time.LocalDateTime end);
+
+    @Query("SELECT COALESCE(SUM(p.amount), 0) FROM Payment p WHERE p.status = 'SUCCESS' AND p.createdDate >= :start AND p.createdDate <= :end")
+    double sumSuccessBetween(@Param("start") java.time.LocalDateTime start, @Param("end") java.time.LocalDateTime end);
+
     List<Payment> findByStatusAndCreatedDateBetween(String status, java.time.LocalDateTime start, java.time.LocalDateTime end);
 
     /**
