@@ -78,4 +78,17 @@ class CoinEarnCalculatorTest {
         settings.setEarnCoinFactor(new BigDecimal("10.00"));
         return settings;
     }
+
+    @org.junit.jupiter.api.Test
+    void tierMultiplierMatchesLocalisedNamesAndAnyCase() {
+        Map<String, BigDecimal> cfg = Map.of("GOLD", new BigDecimal("1.50"), "silver", new BigDecimal("1.20"));
+        for (String name : new String[]{"Qızıl", "QIZIL plan", "Золото", "gold", "GOLD"}) {
+            org.junit.jupiter.api.Assertions.assertEquals(0,
+                    new BigDecimal("1.50").compareTo(CoinEarnCalculator.resolveTierMultiplier(99L, name, cfg)), name);
+        }
+        org.junit.jupiter.api.Assertions.assertEquals(0,
+                new BigDecimal("1.20").compareTo(CoinEarnCalculator.resolveTierMultiplier(null, "Gümüş", cfg)));
+        org.junit.jupiter.api.Assertions.assertEquals(0,
+                BigDecimal.ZERO.compareTo(CoinEarnCalculator.resolveTierMultiplier(null, "Platin", cfg)));
+    }
 }
