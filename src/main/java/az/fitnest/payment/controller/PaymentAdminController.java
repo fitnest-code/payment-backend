@@ -154,8 +154,10 @@ public class PaymentAdminController {
             @ApiResponse(responseCode = "403", description = "Admin icazəsi tələb olunur")
     })
     @GetMapping("/user/{userId}/history")
-    public ResponseEntity<List<az.fitnest.payment.dto.admin.AdminUserPaymentHistoryResponse>> getUserPayments(
-            @Parameter(description = "İstifadəçi ID-si") @PathVariable Long userId) {
-        return ResponseEntity.ok(userPaymentService.getUserPaymentHistoryAdmin(userId));
+    public ResponseEntity<az.fitnest.payment.dto.common.PaginatedResponse<az.fitnest.payment.dto.admin.AdminUserPaymentHistoryResponse>> getUserPayments(
+            @Parameter(description = "İstifadəçi ID-si") @PathVariable Long userId,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int pageSize) {
+        return ResponseEntity.ok(userPaymentService.getUserPaymentHistoryAdmin(userId, page, pageSize));
     }
 }

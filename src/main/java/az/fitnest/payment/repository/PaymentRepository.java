@@ -46,6 +46,24 @@ public interface PaymentRepository extends JpaRepository<Payment, Long>,
 
     List<Payment> findAllByUserId(Long userId);
 
+    /**
+     * Admin payment history, newest first. Hides a WIDGET_PAYMENT row when the same user has a
+     * provider-specific payment for the same amount within 5 minutes (same rule as
+     * UserPaymentService.deduplicatePayments, which compares whole minutes, so < 6 min).
+     */
+    String ADMIN_HISTORY_FILTER = "p.user_id = :userId AND NOT (upper(coalesce(p.type, '')) = 'WIDGET_PAYMENT' " +
+            "AND EXISTS (SELECT 1 FROM payments o WHERE o.user_id = p.user_id AND o.id <> p.id " +
+            "AND upper(coalesce(o.type, '')) <> 'WIDGET_PAYMENT' AND o.amount = p.amount " +
+            "AND o.created_date > p.created_date - interval '6 minutes' " +
+            "AND o.created_date < p.created_date + interval '6 minutes'))";
+
+    @Query(value = "SELECT p.* FROM payments p WHERE " + ADMIN_HISTORY_FILTER +
+            " ORDER BY p.created_date DESC NULLS LAST, p.id DESC",
+            countQuery = "SELECT count(*) FROM payments p WHERE " + ADMIN_HISTORY_FILTER,
+            nativeQuery = true)
+    org.springframework.data.domain.Page<Payment> findAdminHistory(@Param("userId") Long userId,
+                                                                    org.springframework.data.domain.Pageable pageable);
+
     List<Payment> findByProviderAndUserIdOrderByCreatedDateDesc(String provider, Long userId);
 
     /** Admin customer list: latest successful payment per user (newest first). */
