@@ -26,9 +26,14 @@ public final class PaymentAdminSpecifications {
     private PaymentAdminSpecifications() {}
 
     public static Specification<Payment> of(String search, String status, String cardBrand, String from, String to) {
+        return of(search, status, cardBrand, from, to, List.of());
+    }
+
+    public static Specification<Payment> of(String search, String status, String cardBrand, String from, String to,
+                                            List<Long> ownerIds) {
         List<Specification<Payment>> parts = new ArrayList<>();
         String s = SearchFold.normalize(search);
-        if (s != null) parts.add(search(SearchFold.fold(s)));
+        if (s != null) parts.add(search(SearchFold.fold(s), ownerIds));
         if (status != null && !status.isBlank()) parts.add(status(status));
         if (cardBrand != null && !cardBrand.isBlank()) parts.add(cardBrand(cardBrand));
         LocalDateTime f = parseFrom(from);
@@ -38,9 +43,9 @@ public final class PaymentAdminSpecifications {
         return Specification.allOf(parts);
     }
 
-    // Owner names live in user-backend (no search RPC), so they cannot be matched here.
+    // Owner: user-backend resolves the name to ids (ownerIds), matched via user_id IN.
     // IDs/rrn: lowercase prefix match (no leading wildcard); description: folded contains; last4: suffix.
-    static Specification<Payment> search(String folded) {
+    static Specification<Payment> search(String folded, List<Long> ownerIds) {
         return (r, q, cb) -> {
             String esc = SearchFold.escapeLike(folded);
             List<Predicate> or = new ArrayList<>();
@@ -51,6 +56,7 @@ public final class PaymentAdminSpecifications {
                     cb.literal("ıəöüşçğİ"), cb.literal("ieouscgi"));
             or.add(cb.like(desc, "%" + esc + "%", ESC));
             if (folded.matches("\\d{1,4}")) or.add(cb.like(r.get("cardMask"), "%" + esc, ESC));
+            if (ownerIds != null && !ownerIds.isEmpty()) or.add(r.get("userId").in(ownerIds));
             return cb.or(or.toArray(new Predicate[0]));
         };
     }

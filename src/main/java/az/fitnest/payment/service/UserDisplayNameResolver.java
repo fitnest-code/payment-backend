@@ -40,13 +40,32 @@ public class UserDisplayNameResolver {
         return null;
     }
 
+    private static final int BATCH = 500;
+
+    /** One GetUsersByIds call per 500 distinct ids; per-user fallback only when user-backend predates the RPC. */
     public Map<Long, String> buildNameCache(List<Long> userIds) {
         Map<Long, String> cache = new HashMap<>();
-        Set<Long> unique = userIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
-        for (Long uid : unique) {
-            String name = resolveFullName(uid);
-            if (name != null) {
-                cache.put(uid, name);
+        List<Long> unique = userIds.stream().filter(Objects::nonNull).distinct().toList();
+        for (int i = 0; i < unique.size(); i += BATCH) {
+            List<Long> chunk = unique.subList(i, Math.min(unique.size(), i + BATCH));
+            try {
+                for (var u : userGrpcClient.getUsersByIds(chunk)) {
+                    String full = ((u.getFirstName() + " " + u.getLastName())).trim();
+                    if (!full.isEmpty()) {
+                        cache.put(u.getUserId(), full);
+                    }
+                }
+            } catch (io.grpc.StatusRuntimeException e) {
+                if (e.getStatus().getCode() != io.grpc.Status.Code.UNIMPLEMENTED) {
+                    log.warn("Batch user lookup failed for {} ids: {}", chunk.size(), e.getMessage());
+                    continue;
+                }
+                for (Long uid : chunk) {
+                    String name = resolveFullName(uid);
+                    if (name != null) {
+                        cache.put(uid, name);
+                    }
+                }
             }
         }
         return cache;

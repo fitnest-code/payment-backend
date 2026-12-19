@@ -1,6 +1,6 @@
 package az.fitnest.payment.controller;
 
-import az.fitnest.payment.dto.common.PaginatedResponse;
+import az.fitnest.payment.dto.common.AdminPaymentPage;
 import az.fitnest.payment.exception.BadRequestException;
 import az.fitnest.payment.repository.PaymentAdminSpecifications;
 import az.fitnest.payment.service.UserPaymentService;
@@ -28,7 +28,7 @@ class PaymentAdminListTest {
     @Test
     void pagedClampsSizeAndSortsNewestFirst() {
         when(service.searchPaymentsAdmin(any(), any(), any(), any(), any(), any()))
-                .thenReturn(new PaginatedResponse<>(List.of(), 0, 3, 100, null));
+                .thenReturn(new AdminPaymentPage<>(List.of(), 0, 3, 100, null, 0d));
         controller.getAllPayments(3, 5000, "x", "failed", "visa", "2026-01-01", null);
         var cap = ArgumentCaptor.forClass(Pageable.class);
         verify(service).searchPaymentsAdmin(eq("x"), eq("failed"), eq("visa"), eq("2026-01-01"), isNull(), cap.capture());
@@ -40,7 +40,7 @@ class PaymentAdminListTest {
     @Test
     void defaultSizeIs20() {
         when(service.searchPaymentsAdmin(any(), any(), any(), any(), any(), any()))
-                .thenReturn(new PaginatedResponse<>(List.of(), 0, 1, 20, null));
+                .thenReturn(new AdminPaymentPage<>(List.of(), 0, 1, 20, null, 0d));
         controller.getAllPayments(1, null, null, null, null, null, null);
         var cap = ArgumentCaptor.forClass(Pageable.class);
         verify(service).searchPaymentsAdmin(any(), any(), any(), any(), any(), cap.capture());

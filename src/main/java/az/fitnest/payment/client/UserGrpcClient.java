@@ -1,6 +1,8 @@
 package az.fitnest.payment.client;
 
 import az.fitnest.user.grpc.GetUserByIdRequest;
+import az.fitnest.user.grpc.GetUsersByIdsRequest;
+import az.fitnest.user.grpc.SearchUserIdsByNameRequest;
 import az.fitnest.user.grpc.UserResponse;
 import az.fitnest.user.grpc.UserServiceGrpc;
 import net.devh.boot.grpc.client.inject.GrpcClient;
@@ -47,6 +49,22 @@ public class UserGrpcClient {
         } catch (Exception e) {
             log.error("[gRPC] Error fetching user details for userId: {}. Error: {}", userId, e.getMessage());
             return null;
+        }
+    }
+
+    /** One batched call (max 500 ids). Throws on failure so callers can fall back, e.g. on UNIMPLEMENTED. */
+    public java.util.List<UserResponse> getUsersByIds(java.util.List<Long> userIds) {
+        return stub.getUsersByIds(GetUsersByIdsRequest.newBuilder().addAllUserIds(userIds).build()).getUsersList();
+    }
+
+    /** Ids of users whose name matches; empty on any failure (owner search is best-effort). */
+    public java.util.List<Long> searchUserIdsByName(String query, int limit) {
+        try {
+            return stub.searchUserIdsByName(SearchUserIdsByNameRequest.newBuilder()
+                    .setQuery(query).setLimit(limit).build()).getUserIdsList();
+        } catch (Exception e) {
+            log.warn("[gRPC] Owner name search failed, searching without owners: {}", e.getMessage());
+            return java.util.List.of();
         }
     }
 }
