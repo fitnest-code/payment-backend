@@ -34,6 +34,8 @@ public class BnplPaymentStore {
     public static final String PROVIDER = "ABB_BNPL";
     public static final String TYPE = "ABB_BNPL";
 
+    private static final int OPEN_LOOKBACK_HOURS = 30 * 24;
+
     public static final String STATUS_PENDING = "PENDING_USER_ACTION";
     public static final String STATUS_SUBMIT_UNKNOWN = "SUBMIT_UNKNOWN";
     public static final String STATUS_FAILED = "FAILED";
@@ -99,10 +101,20 @@ public class BnplPaymentStore {
                         LocalDateTime.now().minusHours(Math.max(1, lookbackHours)));
     }
 
-    /** Recent unfinished order of a user. */
+    /**
+     * The user's open order. One with an ABB id wins: a duplicate submit leaves a newer row
+     * without an id next to the real order.
+     */
     @Transactional(readOnly = true)
-    public Optional<Payment> findMostRecentUnfinished(Long userId, int lookbackHours) {
-        return findRecentUnfinished(userId, lookbackHours).stream().findFirst();
+    public Optional<Payment> findOpen(Long userId) {
+        List<Payment> open = findRecentUnfinished(userId, OPEN_LOOKBACK_HOURS);
+        return open.stream().filter(payment -> payment.getOrderId() != null).findFirst()
+                .or(() -> open.stream().findFirst());
+    }
+
+    @Transactional(readOnly = true)
+    public List<Payment> findAll(Long userId) {
+        return paymentRepository.findByProviderAndUserIdOrderByCreatedDateDesc(PROVIDER, userId);
     }
 
     @Transactional(readOnly = true)
@@ -239,7 +251,8 @@ public class BnplPaymentStore {
                                          BigDecimal reversedAmount,
                                          String rawPayload) {
         Payment payment = locked(paymentId);
-        recordRest(payment, reversedAmount != null ? reversedAmount : BigDecimal.ZERO);
+        BigDecimal refundedNow = reversedAmount == null ? BigDecimal.ZERO
+                : reversedAmount.subtract(readReversedAmount(payment));
         Map<String, Object> meta = readMeta(payment.getBankResponse());
         meta.put("partialReverseCount", count);
         meta.put("reversedAmount", reversedAmount != null ? reversedAmount : BigDecimal.ZERO);
@@ -248,7 +261,10 @@ public class BnplPaymentStore {
         if (rawPayload != null) {
             payment.setBankTransaction(truncate(rawPayload));
         }
-        return paymentRepository.save(payment);
+        Payment saved = paymentRepository.save(payment);
+        paymentOutboxService.recordPartialReversal(saved, refundedNow);
+        refundRecorder.record(saved, refundedNow.doubleValue(), true);
+        return saved;
     }
 
     /** What this reversal adds to the parts already returned; a repeated callback adds nothing. */
@@ -325,9 +341,9 @@ public class BnplPaymentStore {
 
     // ------------------------------------------------------------------ meta
 
-    public String buildDescription(Long packageId, Long optionId, String productName) {
+    public String buildDescription(Long packageId, Long optionId, String productName, String campaignId) {
         String base = productName != null ? productName : "FitNest BNPL";
-        return PaymentPackageRef.appendToDescription(base, packageId, optionId);
+        return PaymentPackageRef.appendToDescription(base, packageId, optionId, campaignId);
     }
 
     public Integer readPartialReverseCount(Payment payment) {
@@ -359,6 +375,12 @@ public class BnplPaymentStore {
             return n.intValue();
         }
         return null;
+    }
+
+    /** The plan name without the " - option 7" part that only the bank needs. */
+    public String readPackageName(Payment payment) {
+        return readMeta(payment.getBankResponse()).get("productName") instanceof String name
+                ? name.replaceFirst(" - option \\d+$", "") : null;
     }
 
     @SuppressWarnings("unchecked")

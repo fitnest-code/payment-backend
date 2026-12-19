@@ -392,7 +392,7 @@ public class KapitalIntegrationService {
 
         if (plan.full()) {
             paymentStore.markRefunded(payment);
-            // Coin refund + PAYMENT_REVERSED outbox (order-backend revokes the subscription).
+            // Coin refund + PAYMENT_REVERSED outbox (order-backend cancels subscriptions for ABB BNPL only).
             paymentSubscriptionService.onPaymentReversed(payment);
         } else {
             // Partial returns keep the payment SUCCESS: the subscription was paid for in part.

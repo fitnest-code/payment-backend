@@ -112,67 +112,74 @@ public class UserPaymentService {
                 .collect(Collectors.toList());
     }
 
-    public List<az.fitnest.payment.dto.admin.AdminUserPaymentHistoryResponse> getUserPaymentHistoryAdmin(Long userId) {
-        log.info("Admin: Fetching payment history for user: {}", userId);
+    /** One page of a customer's payments for the admin panel, newest first (page is 1-based, size 1..100). */
+    public az.fitnest.payment.dto.common.PaginatedResponse<az.fitnest.payment.dto.admin.AdminUserPaymentHistoryResponse>
+            getUserPaymentHistoryAdmin(Long userId, int page, int pageSize) {
+        int safePage = Math.max(1, page);
+        int safeSize = Math.min(Math.max(1, pageSize), 100);
         java.time.format.DateTimeFormatter formatter = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
-        
-        List<Payment> allPayments = paymentRepository.findAllByUserId(userId);
-        List<Payment> deduplicated = deduplicatePayments(allPayments);
-        return deduplicated.stream()
-                .map(payment -> {
-                    String brand;
-                    if ("GOOGLE_PAY".equalsIgnoreCase(payment.getType()) || "GOOGLE_PAY".equalsIgnoreCase(payment.getProvider())) {
-                        brand = "Google Pay";
-                    } else if ("APPLE_PAY".equalsIgnoreCase(payment.getType()) || "APPLE_PAY".equalsIgnoreCase(payment.getProvider())) {
-                        brand = "Apple Pay";
-                    } else if ("ABB_INSTALLMENT".equalsIgnoreCase(payment.getType())) {
-                        brand = "ABB installment";
-                    } else if ("ABB_PAYMENT".equalsIgnoreCase(payment.getType()) || "ABB".equalsIgnoreCase(payment.getProvider())) {
-                        brand = "ABB";
-                    } else if ("BOB_INSTALLMENT".equalsIgnoreCase(payment.getType())) {
-                        brand = "Bank of Baku installment";
-                    } else if ("BOB_PAYMENT".equalsIgnoreCase(payment.getType()) || "BOB".equalsIgnoreCase(payment.getProvider()) || "BANK_OF_BAKU".equalsIgnoreCase(payment.getProvider())) {
-                        brand = "Bank of Baku";
-                    } else {
-                        brand = CardBrandDetector.detectBrand(payment.getCardMask());
-                        if ("UNKNOWN".equalsIgnoreCase(brand)) {
-                            String detectedBank = detectBank(null, payment.getCardMask());
-                            if (detectedBank != null) {
-                                brand = detectedBank;
-                            } else if (payment.getProvider() != null && !payment.getProvider().isBlank()) {
-                                brand = "BOB".equalsIgnoreCase(payment.getProvider()) ? "Bank of Baku" : payment.getProvider();
-                            }
-                        }
-                    }
-                    if (brand == null || brand.isEmpty()) brand = "N/A";
+        org.springframework.data.domain.Page<Payment> rows = paymentRepository.findAdminHistory(userId,
+                org.springframework.data.domain.PageRequest.of(safePage - 1, safeSize));
+        return az.fitnest.payment.dto.common.PaginatedResponse.<az.fitnest.payment.dto.admin.AdminUserPaymentHistoryResponse>builder()
+                .items(rows.getContent().stream().map(payment -> toAdminHistory(payment, formatter)).toList())
+                .total(rows.getTotalElements())
+                .page(safePage)
+                .pageSize(safeSize)
+                .build();
+    }
 
-                    String status = payment.getStatus();
-                    if ("SUCCESS".equalsIgnoreCase(status)) status = "Uğurlu";
-                    else if ("FAILED".equalsIgnoreCase(status)) status = "Uğursuz";
-                    else if ("PENDING".equalsIgnoreCase(status)) status = "Gözləmədə";
-                    else if ("PENDING_USER_ACTION".equalsIgnoreCase(status)) status = "Natamam ödəniş";
-                    else if ("REVERSED".equalsIgnoreCase(status)) status = "Geri qaytarıldı";
-                    else if ("REFUNDED".equalsIgnoreCase(status)) status = "İadə edildi";
-                    else if (status != null) {
-                        status = status.substring(0, 1).toUpperCase() + status.substring(1).toLowerCase();
-                    }
+    private az.fitnest.payment.dto.admin.AdminUserPaymentHistoryResponse toAdminHistory(
+            Payment payment, java.time.format.DateTimeFormatter formatter) {
+        String brand;
+        if ("GOOGLE_PAY".equalsIgnoreCase(payment.getType()) || "GOOGLE_PAY".equalsIgnoreCase(payment.getProvider())) {
+            brand = "Google Pay";
+        } else if ("APPLE_PAY".equalsIgnoreCase(payment.getType()) || "APPLE_PAY".equalsIgnoreCase(payment.getProvider())) {
+            brand = "Apple Pay";
+        } else if ("ABB_INSTALLMENT".equalsIgnoreCase(payment.getType())) {
+            brand = "ABB installment";
+        } else if ("ABB_PAYMENT".equalsIgnoreCase(payment.getType()) || "ABB".equalsIgnoreCase(payment.getProvider())) {
+            brand = "ABB";
+        } else if ("BOB_INSTALLMENT".equalsIgnoreCase(payment.getType())) {
+            brand = "Bank of Baku installment";
+        } else if ("BOB_PAYMENT".equalsIgnoreCase(payment.getType()) || "BOB".equalsIgnoreCase(payment.getProvider()) || "BANK_OF_BAKU".equalsIgnoreCase(payment.getProvider())) {
+            brand = "Bank of Baku";
+        } else {
+            brand = CardBrandDetector.detectBrand(payment.getCardMask());
+            if ("UNKNOWN".equalsIgnoreCase(brand)) {
+                String detectedBank = detectBank(null, payment.getCardMask());
+                if (detectedBank != null) {
+                    brand = detectedBank;
+                } else if (payment.getProvider() != null && !payment.getProvider().isBlank()) {
+                    brand = "BOB".equalsIgnoreCase(payment.getProvider()) ? "Bank of Baku" : payment.getProvider();
+                }
+            }
+        }
+        if (brand == null || brand.isEmpty()) brand = "N/A";
 
-                    return az.fitnest.payment.dto.admin.AdminUserPaymentHistoryResponse.builder()
-                            .transactionId(payment.getTransactionId())
-                            .orderId(shownOrderId(payment))
-                            .rrn(payment.getRrn())
-                            .bankIdField(bankIdField(payment))
-                            .dateTime(payment.getCreatedDate() != null
-                                    ? payment.getCreatedDate().atZone(java.time.ZoneId.systemDefault())
-                                            .withZoneSameInstant(java.time.ZoneId.of("Asia/Baku")).format(formatter)
-                                    : "N/A")
-                            .amount(payment.getAmount() + " " + (payment.getCurrency() != null ? payment.getCurrency() : "AZN"))
-                            .paymentMethod(brand)
-                            .status(status)
-                            .build();
-                })
-                .sorted((a, b) -> b.dateTime().compareTo(a.dateTime())) // Newest first
-                .collect(Collectors.toList());
+        String status = payment.getStatus();
+        if ("SUCCESS".equalsIgnoreCase(status)) status = "Uğurlu";
+        else if ("FAILED".equalsIgnoreCase(status)) status = "Uğursuz";
+        else if ("PENDING".equalsIgnoreCase(status)) status = "Gözləmədə";
+        else if ("PENDING_USER_ACTION".equalsIgnoreCase(status)) status = "Natamam ödəniş";
+        else if ("REVERSED".equalsIgnoreCase(status)) status = "Geri qaytarıldı";
+        else if ("REFUNDED".equalsIgnoreCase(status)) status = "İadə edildi";
+        else if (status != null) {
+            status = status.substring(0, 1).toUpperCase() + status.substring(1).toLowerCase();
+        }
+
+        return az.fitnest.payment.dto.admin.AdminUserPaymentHistoryResponse.builder()
+                .transactionId(payment.getTransactionId())
+                .orderId(shownOrderId(payment))
+                .rrn(payment.getRrn())
+                .bankIdField(bankIdField(payment))
+                .dateTime(payment.getCreatedDate() != null
+                        ? payment.getCreatedDate().atZone(java.time.ZoneId.systemDefault())
+                                .withZoneSameInstant(java.time.ZoneId.of("Asia/Baku")).format(formatter)
+                        : "N/A")
+                .amount(payment.getAmount() + " " + (payment.getCurrency() != null ? payment.getCurrency() : "AZN"))
+                .paymentMethod(brand)
+                .status(status)
+                .build();
     }
 
     public PaymentResponse getPaymentById(Long paymentId, Long userId) {
@@ -322,15 +329,27 @@ public class UserPaymentService {
     }
 
     public PaginatedResponse<PaymentResponse> getAllPaymentsPaginated(org.springframework.data.domain.Pageable pageable) {
-        log.info("Admin: fetching paginated payments with pageable: {}", pageable);
-        org.springframework.data.domain.Page<Payment> page = paymentRepository.findAll(pageable);
-        var userNameCache = buildUserNameCache(page.getContent());
-        List<PaymentResponse> content = page.getContent().stream()
+        var r = searchPaymentsAdmin(null, null, null, null, null, pageable);
+        return new PaginatedResponse<>(r.items(), r.total(), r.page(), r.pageSize(), r.message());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private az.fitnest.payment.repository.PaymentAdminQuery paymentAdminQuery;
+
+    /** Filters, sort and limit run in SQL: one page query plus at most one count+sum query; owners are one batched call. */
+    public az.fitnest.payment.dto.common.AdminPaymentPage<PaymentResponse> searchPaymentsAdmin(
+            String search, String status, String cardBrand, String from, String to,
+            org.springframework.data.domain.Pageable pageable) {
+        String s = az.fitnest.payment.util.SearchFold.normalize(search);
+        List<Long> ownerIds = s == null ? List.of() : userGrpcClient.searchUserIdsByName(s, 500);
+        var spec = az.fitnest.payment.repository.PaymentAdminSpecifications.of(search, status, cardBrand, from, to, ownerIds);
+        var r = paymentAdminQuery.find(spec, pageable);
+        var userNameCache = buildUserNameCache(r.content());
+        List<PaymentResponse> content = r.content().stream()
                 .map(payment -> mapToPaymentResponse(payment, "AZ", userNameCache))
                 .collect(Collectors.toList());
-        org.springframework.data.domain.Page<PaymentResponse> responsePage = 
-                new org.springframework.data.domain.PageImpl<>(content, pageable, page.getTotalElements());
-        return PaginatedResponse.of(responsePage);
+        return new az.fitnest.payment.dto.common.AdminPaymentPage<>(
+                content, r.total(), pageable.getPageNumber() + 1, pageable.getPageSize(), null, r.totalAmount());
     }
 
     public PaymentResponse getPaymentByIdAdmin(Long paymentId) {

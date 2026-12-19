@@ -15,11 +15,23 @@ public class UserSubscriptionGrpcClient {
     private UserSubscriptionServiceGrpc.UserSubscriptionServiceBlockingStub stub;
 
     public AssignSubscriptionToUserResponse assignSubscriptionToUser(Long userId, Long planId, Long optionId, Boolean autoPaymentEnabled) {
+        return assignSubscriptionToUser(userId, planId, optionId, autoPaymentEnabled, null, null, null);
+    }
+
+    /** Purchase fields let order-backend find the subscription again when that payment is refunded. */
+    public AssignSubscriptionToUserResponse assignSubscriptionToUser(Long userId, Long planId, Long optionId,
+                                                                     Boolean autoPaymentEnabled,
+                                                                     String purchasePaymentProvider,
+                                                                     String purchasePaymentOrderId,
+                                                                     Integer purchaseBnplTerm) {
         AssignSubscriptionToUserRequest request = AssignSubscriptionToUserRequest.newBuilder()
                 .setUserId(userId)
                 .setPlanId(planId)
                 .setOptionId(optionId)
                 .setAutoPaymentEnabled(autoPaymentEnabled != null ? autoPaymentEnabled : false)
+                .setPurchasePaymentProvider(purchasePaymentProvider != null ? purchasePaymentProvider : "")
+                .setPurchasePaymentOrderId(purchasePaymentOrderId != null ? purchasePaymentOrderId : "")
+                .setPurchaseBnplTerm(purchaseBnplTerm != null ? purchaseBnplTerm : 0)
                 .build();
         log.info("[gRPC] Sending AssignSubscriptionToUser request: userId={}, planId={}, optionId={}, autoPaymentEnabled={}", userId, planId, optionId, autoPaymentEnabled);
         try {
@@ -50,6 +62,12 @@ public class UserSubscriptionGrpcClient {
     public az.fitnest.order.grpc.ActiveSubscriptionResponse getActiveSubscription(Long userId) {
         return stub.withDeadlineAfter(2, java.util.concurrent.TimeUnit.SECONDS).getActiveSubscription(
                 az.fitnest.order.grpc.GetActiveSubscriptionRequest.newBuilder().setUserId(userId).build());
+    }
+
+    /** PO: a new purchase is allowed only when both the standard and the home gym visits are used up. */
+    public static boolean blocksNewPurchase(az.fitnest.order.grpc.ActiveSubscriptionResponse sub) {
+        boolean spent = sub.getRemainingLimit() <= 0 && !sub.getHomeGymMode();
+        return java.util.Set.of("ACTIVE", "FROZEN").contains(sub.getSubscriptionStatus()) && !spent;
     }
 
     public void terminateActiveFreeze(Long subscriptionId) {

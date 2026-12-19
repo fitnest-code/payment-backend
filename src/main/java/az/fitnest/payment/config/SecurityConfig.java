@@ -55,6 +55,15 @@ public class SecurityConfig {
                         // ABB BNPL callback — secured via HMAC (X-Signature) or Basic Auth, not FitNest JWT
                         .requestMatchers("/payment/abb/bnpl/callback").permitAll()
                         .requestMatchers("/api/v2/payment/abb/bnpl/callback").permitAll()
+                        // Refunds are admin-only (PO decision): they move money and cancel the subscription.
+                        .requestMatchers("/payment/abb/bnpl/*/reverse", "/api/v2/payment/abb/bnpl/*/reverse",
+                                "/payment/abb/bnpl/*/partial-reverse", "/api/v2/payment/abb/bnpl/*/partial-reverse")
+                        .hasRole("ADMIN")
+                        // Card-provider refunds/reversals move money: admin-only as well.
+                        // ABB complete/reversals are operator calls; action/status stays open to the owner (controller).
+                        .requestMatchers("/payment/bob/refund", "/payment/kapital/refund", "/payment/abb/action/complete",
+                                "/payment/abb/action/reverse-online", "/payment/abb/action/reverse-offline")
+                        .hasRole("ADMIN")
                         .requestMatchers("/payment/abb/bnpl/terms").permitAll()
                         .requestMatchers("/payment/abb/bnpl/terms/detail").permitAll()
                         .requestMatchers("/api/v2/payment/abb/bnpl/terms").permitAll()

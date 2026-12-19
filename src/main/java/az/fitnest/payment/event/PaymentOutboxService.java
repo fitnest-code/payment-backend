@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -49,6 +50,7 @@ public class PaymentOutboxService {
         payload.put("currency", payment.getCurrency());
         payload.put("provider", payment.getProvider());
         payload.put("status", payment.getStatus());
+        payload.put("code", payment.getCode());
         payload.put("autoPaymentEnabled", payment.getAutoPaymentEnabled());
         payload.put("occurredAt", Instant.now().toString());
 
@@ -84,6 +86,25 @@ public class PaymentOutboxService {
                 payment.getOrderId(), payload);
     }
 
+    /** One event per refund; an order can have several, so there is no duplicate check here. */
+    @Transactional(propagation = Propagation.REQUIRED)
+    public void recordPartialReversal(Payment payment, BigDecimal refundedNow) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("eventType", OutboxEventType.PAYMENT_PARTIALLY_REVERSED);
+        payload.put("paymentId", payment.getId());
+        payload.put("orderId", payment.getOrderId());
+        payload.put("transactionId", payment.getTransactionId());
+        payload.put("userId", payment.getUserId());
+        payload.put("amount", refundedNow);
+        payload.put("currency", payment.getCurrency());
+        payload.put("provider", payment.getProvider());
+        payload.put("status", payment.getStatus());
+        payload.put("occurredAt", Instant.now().toString());
+
+        enqueue(OutboxEventType.PAYMENT_PARTIALLY_REVERSED, OutboxEventType.TOPIC_PAYMENT_EVENTS,
+                payment.getOrderId(), payload);
+    }
+
     @Transactional(propagation = Propagation.REQUIRED)
     public void recordCardRegistered(Long userId, String cardId, String cardMask) {
         if (userId == null || cardId == null || cardId.isBlank()) {
@@ -108,13 +129,16 @@ public class PaymentOutboxService {
     @Transactional(propagation = Propagation.REQUIRED)
     public void requestSubscriptionAssignment(Long userId, Long packageId, Long optionId,
                                               Boolean autoPaymentEnabled, String orderId) {
-        requestSubscriptionAssignment(userId, packageId, optionId, autoPaymentEnabled, orderId, null);
+        requestSubscriptionAssignment(userId, packageId, optionId, autoPaymentEnabled, orderId, null, null, null, null);
     }
 
     @Transactional(propagation = Propagation.REQUIRED)
     public void requestSubscriptionAssignment(Long userId, Long packageId, Long optionId,
                                               Boolean autoPaymentEnabled, String orderId,
-                                              String campaignId) {
+                                              String campaignId,
+                                              String purchasePaymentProvider,
+                                              String purchasePaymentOrderId,
+                                              Integer purchaseBnplTerm) {
         if (orderId == null || orderId.isBlank()) {
             return;
         }
@@ -130,6 +154,13 @@ public class PaymentOutboxService {
         payload.put("orderId", orderId);
         if (campaignId != null && !campaignId.isBlank()) {
             payload.put("campaignId", campaignId.trim());
+        }
+        if (purchasePaymentProvider != null) {
+            payload.put("purchasePaymentProvider", purchasePaymentProvider);
+            payload.put("purchasePaymentOrderId", purchasePaymentOrderId);
+        }
+        if (purchaseBnplTerm != null) {
+            payload.put("purchaseBnplTerm", purchaseBnplTerm);
         }
 
         // No topic: the relay delivers this one over gRPC to order-backend.

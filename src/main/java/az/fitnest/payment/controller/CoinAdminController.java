@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @Tag(name = "Coin Loyalty Admin", description = "Admin tərəfi Coin konfiqurasiyaları və monitorinq")
 @SecurityRequirement(name = "bearerAuth")
+@org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
 public class CoinAdminController {
 
     private final CoinWalletService coinWalletService;

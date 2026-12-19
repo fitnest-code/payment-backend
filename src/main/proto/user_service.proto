@@ -20,6 +20,16 @@ service UserService {
   rpc ConfirmEmailChange(ConfirmEmailChangeRequest) returns (UserResponse);
   rpc RequestMobileChange(RequestMobileChangeRequest) returns (OtpSendResponseProto);
   rpc ConfirmMobileChange(ConfirmMobileChangeRequest) returns (UserResponse);
+  rpc GetUsersByIds(GetUsersByIdsRequest) returns (GetUsersByIdsResponse);
+  rpc SearchUserIdsByName(SearchUserIdsByNameRequest) returns (SearchUserIdsByNameResponse);
+}
+
+message GetUsersByIdsRequest {
+  repeated int64 user_ids = 1;
+}
+
+message GetUsersByIdsResponse {
+  repeated UserResponse users = 1;
 }
 
 message GetUserByIdRequest {
@@ -41,6 +51,7 @@ message UserResponse {
   bool account_locked = 12;
   string session_status = 13;
   bool has_local_password = 14;
+  string role = 15;
 }
 
 message UpdateUserProfileRequest {
@@ -103,4 +114,15 @@ message ConfirmMobileChangeRequest {
   int64 user_id = 1;
   string otp_code = 2;
   string otp_session_id = 3;
+}
+
+message SearchUserIdsByNameRequest {
+  // Already-folded or raw text; the server folds it. Matches first name, last name or "first last" by prefix.
+  string query = 1;
+  // Capped server-side at 500.
+  int32 limit = 2;
+}
+
+message SearchUserIdsByNameResponse {
+  repeated int64 user_ids = 1;
 }

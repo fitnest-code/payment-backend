@@ -11,7 +11,9 @@ import lombok.Setter;
         @Index(name = "idx_payments_status", columnList = "status"),
         @Index(name = "idx_payments_transaction_id", columnList = "transaction_id", unique = true),
         @Index(name = "idx_payments_order_id", columnList = "order_id"),
-        @Index(name = "idx_payments_provider_order_id", columnList = "provider_order_id")
+        @Index(name = "idx_payments_provider_order_id", columnList = "provider_order_id"),
+        // Customer payment history: filter by user, newest first (created by ddl-auto=update; no Flyway here).
+        @Index(name = "idx_payments_user_created", columnList = "user_id, created_date DESC")
 })
 @Getter
 @Setter

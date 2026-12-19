@@ -107,7 +107,7 @@ class OutboxRelayTest {
 
         relay.relayPendingEvents();
 
-        verify(userSubscriptionGrpcClient, times(1)).assignSubscriptionToUser(7L, 100L, 200L, true);
+        verify(userSubscriptionGrpcClient, times(1)).assignSubscriptionToUser(7L, 100L, 200L, true, null, null, 0);
         verifyNoMoreInteractions(userSubscriptionGrpcClient);
         verifyNoInteractions(kafkaTemplate);
         assertEquals(PaymentOutboxEvent.STATUS_PUBLISHED, event.getStatus());
@@ -115,6 +115,34 @@ class OutboxRelayTest {
         assertNotNull(event.getPublishedAt());
         assertNull(event.getLastError());
         verify(outboxRepository, times(1)).save(event);
+    }
+
+    @Test
+    @DisplayName("Purchase link is forwarded so a later refund can find the subscription")
+    void testAssignSubscription_ForwardsPurchaseLink() {
+        givenDueBatch(assignmentEvent("""
+                {"userId": 7, "packageId": 100, "optionId": 200, "autoPaymentEnabled": false,
+                 "purchasePaymentProvider": "ABB_BNPL", "purchasePaymentOrderId": "2830", "purchaseBnplTerm": 12}"""));
+
+        relay.relayPendingEvents();
+
+        verify(userSubscriptionGrpcClient).assignSubscriptionToUser(7L, 100L, 200L, false, "ABB_BNPL", "2830", 12);
+    }
+
+    @Test
+    @DisplayName("BNPL order refunded before its assignment was delivered -> no subscription")
+    void testAssignSubscription_SkippedWhenAlreadyRefunded() {
+        PaymentOutboxEvent event = assignmentEvent("""
+                {"userId": 7, "packageId": 100, "optionId": 200, "autoPaymentEnabled": false,
+                 "purchasePaymentProvider": "ABB_BNPL", "purchasePaymentOrderId": "%s"}""".formatted(ORDER_ID));
+        givenDueBatch(event);
+        when(outboxRepository.existsByAggregateIdAndEventType(ORDER_ID, OutboxEventType.PAYMENT_REVERSED))
+                .thenReturn(true);
+
+        relay.relayPendingEvents();
+
+        verifyNoInteractions(userSubscriptionGrpcClient);
+        assertEquals(PaymentOutboxEvent.STATUS_PUBLISHED, event.getStatus());
     }
 
     @Test
@@ -130,7 +158,7 @@ class OutboxRelayTest {
         // for an absent key, isNull() is false and asLong() yields 0, so the incomplete-payload
         // guard does NOT trip. Explicit JSON nulls are covered by the tests below. Locked here
         // so closing this gap becomes a deliberate, test-visible change.
-        verify(userSubscriptionGrpcClient, times(1)).assignSubscriptionToUser(0L, 100L, 200L, true);
+        verify(userSubscriptionGrpcClient, times(1)).assignSubscriptionToUser(0L, 100L, 200L, true, null, null, 0);
         verifyNoMoreInteractions(userSubscriptionGrpcClient);
         verifyNoInteractions(kafkaTemplate);
         assertEquals(PaymentOutboxEvent.STATUS_PUBLISHED, event.getStatus());
@@ -218,7 +246,7 @@ class OutboxRelayTest {
 
         relay.relayPendingEvents();
 
-        verify(userSubscriptionGrpcClient, times(1)).assignSubscriptionToUser(7L, 100L, 200L, false);
+        verify(userSubscriptionGrpcClient, times(1)).assignSubscriptionToUser(7L, 100L, 200L, false, null, null, 0);
         verifyNoMoreInteractions(userSubscriptionGrpcClient);
         assertEquals(PaymentOutboxEvent.STATUS_PUBLISHED, event.getStatus());
         assertNull(event.getLastError());

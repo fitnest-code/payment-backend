@@ -23,6 +23,8 @@ public final class OutboxEventType {
      * notifications and analytics do not treat a refund as a failed charge.
      */
     public static final String PAYMENT_REVERSED = "PAYMENT_REVERSED";
+    /** Part of the money went back; the subscription stays as it is. */
+    public static final String PAYMENT_PARTIALLY_REVERSED = "PAYMENT_PARTIALLY_REVERSED";
     public static final String CARD_REGISTERED = "CARD_REGISTERED";
 
     /**

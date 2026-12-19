@@ -182,6 +182,15 @@ public class CoinEarnCalculator {
                 if (byName != null) {
                     return byName;
                 }
+                // "Qızıl" / "Золото" / "GOLD" all mean the same tier: match config keys by tier, not by raw text.
+                var tier = az.fitnest.payment.util.SubscriptionTier.fromName(packageName);
+                if (tier.isPresent()) {
+                    for (var e : normalized.entrySet()) {
+                        if (az.fitnest.payment.util.SubscriptionTier.fromName(e.getKey()).filter(tier.get()::equals).isPresent()) {
+                            return e.getValue();
+                        }
+                    }
+                }
             }
         }
         return BigDecimal.ZERO;

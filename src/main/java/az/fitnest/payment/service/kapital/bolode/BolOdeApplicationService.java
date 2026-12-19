@@ -7,6 +7,7 @@ import az.fitnest.payment.dto.kapital.bolode.*;
 import az.fitnest.payment.exception.BadRequestException;
 import az.fitnest.payment.exception.BolOdeActiveApplicationException;
 import az.fitnest.payment.exception.ConflictException;
+import az.fitnest.payment.exception.ForbiddenException;
 import az.fitnest.payment.exception.ResourceNotFoundException;
 import az.fitnest.payment.model.entity.BolOdeApplication;
 import az.fitnest.payment.model.entity.BolOdeApplicationEvent;
@@ -57,6 +58,7 @@ public class BolOdeApplicationService {
 
     private static final Pattern FIN_PATTERN = Pattern.compile("^[A-Z0-9]{7}$");
     private static final int MIN_AGE_YEARS = 18;
+    private static final int MAX_CANCEL_REASON = 100;
     private static final java.util.Set<BolOdeApplicationStatus> REOPENABLE = java.util.EnumSet.of(
             BolOdeApplicationStatus.PENDING, BolOdeApplicationStatus.IN_REVIEW,
             BolOdeApplicationStatus.APPROVED, BolOdeApplicationStatus.CANCELLED);
@@ -148,6 +150,9 @@ public class BolOdeApplicationService {
         recordEvent(saved.getId(), BolOdeApplicationEvent.ACTOR_SYSTEM, null,
                 null, BolOdeApplicationStatus.NEW, "Müraciət yaradıldı", null, "CREATED", null);
 
+        notifyAdmins("Yeni Böl ödə müraciəti", displayId + " · "
+                + (saved.getPackageName() == null ? "" : saved.getPackageName() + ", ")
+                + saved.getDurationMonths() + " ay", saved.getId());
         log.info("[BOL_ODE] created displayId={} appId={} userId={}", displayId, saved.getId(), userId);
         return BolOdeInitResponse.builder()
                 .id(saved.getId())
@@ -182,10 +187,7 @@ public class BolOdeApplicationService {
                 .filter(a -> a.getStatus() == BolOdeApplicationStatus.APPROVED).findFirst();
         if (approved.isPresent()) {
             var sub = subscriptionClient.getActiveSubscription(userId);
-            String st = sub.getSubscriptionStatus();
-            // PO: limits are standard + home gym; a new purchase is allowed only when BOTH are exhausted.
-            boolean spent = sub.getRemainingLimit() <= 0 && !sub.getHomeGymMode();
-            if (("ACTIVE".equals(st) || "FROZEN".equals(st)) && !spent) {
+            if (UserSubscriptionGrpcClient.blocksNewPurchase(sub)) {
                 return BolOdeStatusCheckResponse.builder().hasBlockingApplication(true)
                         .applicationId(String.valueOf(approved.get().getId())).status("APPROVED")
                         .createdAt(approved.get().getCreatedAt())
@@ -233,11 +235,14 @@ public class BolOdeApplicationService {
     }
 
     @Transactional
-    public BolOdeApplicationResponse cancel(Long userId, Long id) {
+    public BolOdeApplicationResponse cancel(Long userId, Long id, String rawReason) {
         requireUser(userId);
+        String reason = normalizeCancelReason(rawReason);
         BolOdeApplication app = applicationRepository.findByIdForUpdate(id)
-                .filter(a -> userId.equals(a.getUserId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Böl ödə müraciəti tapılmadı"));
+        if (!userId.equals(app.getUserId())) {
+            throw new ForbiddenException("Bu müraciət sizə aid deyil");
+        }
         if (!BolOdeApplicationStatus.CANCELLABLE.contains(app.getStatus())) {
             throw new ConflictException("Müraciət statusu " + app.getStatus() + " olduğu üçün ləğv edilə bilməz");
         }
@@ -247,10 +252,14 @@ public class BolOdeApplicationService {
         }
         BolOdeApplicationStatus from = app.getStatus();
         app.setStatus(BolOdeApplicationStatus.CANCELLED);
+        // Same field as an admin cancel, so both sides read the reason from one place.
+        app.setDeclineReason(reason);
+        app.setDeclineReasonVisibleToCustomer(Boolean.TRUE);
         BolOdeApplication saved = applicationRepository.save(app);
         syncPayment(saved);
         recordEvent(saved.getId(), BolOdeApplicationEvent.ACTOR_USER, userId,
-                from, BolOdeApplicationStatus.CANCELLED, "İstifadəçi tərəfindən ləğv edildi", null, "USER_CANCEL", null);
+                from, BolOdeApplicationStatus.CANCELLED, "Müştəri tərəfindən ləğv edildi", null, "CUSTOMER_CANCEL", reason);
+        notifyAdmins("Müştəri Böl ödə müraciətini ləğv etdi", saved.getDisplayId() + " · Səbəb: " + reason, saved.getId());
         log.info("[BOL_ODE] cancelled displayId={} userId={}", saved.getDisplayId(), userId);
         return toUserResponse(saved);
     }
@@ -399,6 +408,8 @@ public class BolOdeApplicationService {
             throw new ConflictException("İstifadəçinin başqa aktiv müraciəti var, bu müraciət açıla bilməz");
         }
         app.setStatus(BolOdeApplicationStatus.IN_REVIEW);
+        // The old cancel reason stays in the history only, so it cannot be sent again as a decline reason.
+        app.setDeclineReason(null);
         app.setAssignedAdminUserId(adminUserId);
         BolOdeApplication saved;
         try {
@@ -457,6 +468,16 @@ public class BolOdeApplicationService {
         notifyQuietly(app.getUserId(), "assign", packageName);
         log.info("[BOL_ODE] subscription assigned displayId={} adminId={}", app.getDisplayId(), adminUserId);
         return toAdminDetail(app);
+    }
+
+    /** The admin panel's bell; a failure must never stop the customer. */
+    private void notifyAdmins(String title, String body, Long applicationId) {
+        try {
+            notifier.sendAdminPush(title, body,
+                    java.util.Map.of("targetType", "BOL_ODE", "targetId", String.valueOf(applicationId)));
+        } catch (RuntimeException e) {
+            log.warn("[BOL_ODE] admin notification failed appId={}: {}", applicationId, e.getMessage());
+        }
     }
 
     /** Localized (az/en/ru) push; a failure must never roll back the admin action. */
@@ -577,6 +598,22 @@ public class BolOdeApplicationService {
             throw new BadRequestException("FIN 7 simvoldan (hərf/rəqəm) ibarət olmalıdır");
         }
         return fin;
+    }
+
+    /** Counted in characters as the customer sees them, so an emoji is not two. Too long is refused, never cut. */
+    public static final String LEGACY_CANCEL_REASON = "Müştəri tətbiqdən ləğv etdi";
+
+    public static String normalizeCancelReason(String raw) {
+        // shortcut: no body = shipped iOS (BolOdeEndpoint .cancel sends none); drop once iOS sends a reason.
+        if (raw == null) return LEGACY_CANCEL_REASON;
+        String reason = raw.strip();
+        if (reason.isEmpty()) {
+            throw new BadRequestException("Ləğv səbəbi məcburidir");
+        }
+        if (reason.codePointCount(0, reason.length()) > MAX_CANCEL_REASON) {
+            throw new BadRequestException("Ləğv səbəbi maksimum " + MAX_CANCEL_REASON + " simvol ola bilər");
+        }
+        return reason;
     }
 
     static void validateBirthDate(LocalDate dob) {
@@ -720,7 +757,7 @@ public class BolOdeApplicationService {
                 .extraPhone1(app.getExtraPhone1())
                 .extraPhone2(app.getExtraPhone2())
                 .declineReason(customerVisibleReason(app))
-                .cancellable(BolOdeApplicationStatus.CANCELLABLE.contains(app.getStatus()))
+                .cancellable(BolOdeApplicationStatus.CANCELLABLE.contains(app.getStatus()) && !reopenedFromApproved(app.getId()))
                 .waitRemainingSeconds(waitRemainingSeconds(app))
                 .createdAt(app.getCreatedAt())
                 .updatedAt(app.getUpdatedAt())

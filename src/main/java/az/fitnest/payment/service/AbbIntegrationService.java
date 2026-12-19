@@ -422,6 +422,7 @@ public class AbbIntegrationService {
                 payment.setStatus("REVERSED");
                 paymentRepository.save(payment);
                 refundRecorder.record(payment, request.amount(), true);
+                paymentSubscriptionService.onPaymentReversed(payment);
                 log.info("[ABB][TRTYPE=22] Payment status set to REVERSED for orderId={}", request.orderId());
             });
         }
@@ -451,6 +452,7 @@ public class AbbIntegrationService {
                 payment.setStatus("REFUNDED");
                 paymentRepository.save(payment);
                 refundRecorder.record(payment, request.amount(), true);
+                paymentSubscriptionService.onPaymentReversed(payment);
                 log.info("[ABB][TRTYPE=24] Payment status set to REFUNDED for orderId={}", request.orderId());
             });
         }
@@ -480,9 +482,21 @@ public class AbbIntegrationService {
      */
     @Transactional
     public AbbTransactionActionResponse getTransactionStatus(String orderId, String originalTrtype) {
+        return getTransactionStatus(orderId, originalTrtype, null);
+    }
+
+    /** customerId != null: only that customer's own ABB payment, original purchase only (same lookup, no extra query). */
+    @Transactional
+    public AbbTransactionActionResponse getTransactionStatus(String orderId, String originalTrtype, Long customerId) {
         log.info("[ABB][TRTYPE=90] Status inquiry: orderId={}, originalTrtype={}", orderId, originalTrtype);
 
         Optional<Payment> paymentOpt = paymentRepository.findByOrderId(orderId);
+        if (customerId != null) {
+            if (paymentOpt.map(p -> !customerId.equals(p.getUserId()) || !PROVIDER_ABB.equals(p.getProvider())).orElse(true)) {
+                return AbbTransactionActionResponse.error("Ödəniş tapılmadı");
+            }
+            originalTrtype = "1";
+        }
         if (paymentOpt.isPresent()) {
             Payment payment = paymentOpt.get();
             if (Boolean.TRUE.equals(payment.getCallbackProcessed()) || "SUCCESS".equals(payment.getStatus())) {

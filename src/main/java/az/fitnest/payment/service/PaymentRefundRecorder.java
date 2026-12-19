@@ -28,6 +28,9 @@ public class PaymentRefundRecorder {
 
     private final PaymentRefundRepository refundRepository;
 
+    @org.springframework.beans.factory.annotation.Value("${payment.refunds.backfill-on-startup:true}")
+    private boolean backfillOnStartup = true;
+
     /** @param amount null for all of the payment */
     @Transactional
     public void record(Payment payment, Double amount, boolean accepted) {
@@ -61,9 +64,16 @@ public class PaymentRefundRecorder {
         return utc.atOffset(ZoneOffset.UTC).atZoneSameInstant(ZoneId.of("Asia/Baku")).toLocalDateTime();
     }
 
+    /**
+     * One-off repair, idempotent. Turn off with {@code payment.refunds.backfill-on-startup=false}
+     * once every environment has run it.
+     */
     @EventListener(ApplicationReadyEvent.class)
     @Transactional
     public void fillInOldRefunds() {
+        if (!backfillOnStartup) {
+            return;
+        }
         refundRepository.lockBackfill();
         int added = refundRepository.backfill();
         if (added > 0) {

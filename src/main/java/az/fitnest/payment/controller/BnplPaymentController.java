@@ -140,12 +140,32 @@ public class BnplPaymentController {
     @GetMapping({"/payment/abb/bnpl/status/{id}", "/api/v2/payment/abb/bnpl/status/{id}"})
     public ResponseEntity<BnplStatusResponse> getStatus(
             @PathVariable String id,
-            @RequestParam(defaultValue = "true") boolean refresh) {
+            @RequestParam(defaultValue = "true") boolean refresh,
+            Authentication authentication) {
         checkMaintenance("/status");
+        if (authentication.getAuthorities().stream().noneMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()))) {
+            bnplIntegrationService.requireOwner(id, extractUserId(authentication));
+        }
         BnplStatusResponse response = refresh
                 ? bnplIntegrationService.refreshStatus(id)
                 : bnplIntegrationService.getLocalStatus(id);
         return ResponseEntity.ok(response);
+    }
+
+    @Operation(summary = "İstifadəçinin açıq BNPL sorğusu",
+            description = "Başqa cihazda və ya tətbiq yenidən quraşdırıldıqda davam etmək üçün. "
+                    + "Açıq sorğu yoxdursa 204. Son vəziyyət üçün /status/{reference} çağırılır.")
+    @GetMapping("/api/v2/payment/abb/bnpl/open")
+    public ResponseEntity<BnplStatusResponse> getOpen(Authentication authentication) {
+        return bnplIntegrationService.findOpen(extractUserId(authentication))
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    @Operation(summary = "İstifadəçinin bütün BNPL sorğuları (ən yenidən)")
+    @GetMapping("/api/v2/payment/abb/bnpl/me/list")
+    public java.util.List<BnplStatusResponse> getMyList(Authentication authentication) {
+        return bnplIntegrationService.findAll(extractUserId(authentication));
     }
 
     @Operation(

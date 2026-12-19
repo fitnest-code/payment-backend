@@ -145,9 +145,15 @@ class UserPaymentHistoryLookupTest {
         kapital.setCreatedDate(java.time.Instant.parse("2026-12-15T10:26:18Z")
                 .atZone(java.time.ZoneId.systemDefault()).toLocalDateTime());
         Payment epoint = payment(2L, 27L, "PAYMENT", "SUCCESS", "te022241588", "order-uuid", null);
-        when(paymentRepository.findAllByUserId(27L)).thenReturn(List.of(kapital, epoint));
+        when(paymentRepository.findAdminHistory(org.mockito.ArgumentMatchers.eq(27L),
+                org.mockito.ArgumentMatchers.any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(kapital, epoint),
+                        org.springframework.data.domain.PageRequest.of(1, 2), 7));
 
-        var byTransaction = userPaymentService.getUserPaymentHistoryAdmin(27L).stream()
+        var page = userPaymentService.getUserPaymentHistoryAdmin(27L, 2, 2);
+        assertEquals(7, page.total());
+        assertEquals(2, page.page());
+        var byTransaction = page.items().stream()
                 .collect(java.util.stream.Collectors.toMap(p -> p.transactionId(), p -> p));
 
         assertEquals("987654", byTransaction.get("KAPITAL_1_2").orderId());

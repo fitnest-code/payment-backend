@@ -122,6 +122,9 @@ public class AbbBnplProperties {
      */
     private boolean maintenanceMode = true;
 
+    /** ABB link that opens the BNPL page in the bank's app. */
+    private String bankAppUrl = "https://app.abb-bank.az/J4oi";
+
     /** Default product name prefix when package name is unavailable. */
     private String defaultProductName = "FitNest Abunəlik";
 }
