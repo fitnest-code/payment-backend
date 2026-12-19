@@ -485,13 +485,17 @@ public class AbbIntegrationService {
         return getTransactionStatus(orderId, originalTrtype, null);
     }
 
-    /** customerId != null: only that customer's own payment (same lookup, no extra query). */
+    /** customerId != null: only that customer's own ABB payment, original purchase only (same lookup, no extra query). */
+    @Transactional
     public AbbTransactionActionResponse getTransactionStatus(String orderId, String originalTrtype, Long customerId) {
         log.info("[ABB][TRTYPE=90] Status inquiry: orderId={}, originalTrtype={}", orderId, originalTrtype);
 
         Optional<Payment> paymentOpt = paymentRepository.findByOrderId(orderId);
-        if (customerId != null && paymentOpt.map(p -> !customerId.equals(p.getUserId())).orElse(true)) {
-            return AbbTransactionActionResponse.error("Ödəniş tapılmadı");
+        if (customerId != null) {
+            if (paymentOpt.map(p -> !customerId.equals(p.getUserId()) || !PROVIDER_ABB.equals(p.getProvider())).orElse(true)) {
+                return AbbTransactionActionResponse.error("Ödəniş tapılmadı");
+            }
+            originalTrtype = "1";
         }
         if (paymentOpt.isPresent()) {
             Payment payment = paymentOpt.get();

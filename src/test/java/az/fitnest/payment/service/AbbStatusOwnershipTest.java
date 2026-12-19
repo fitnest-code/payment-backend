@@ -23,10 +23,16 @@ class AbbStatusOwnershipTest {
     void customerSeesOnlyTheirOwnOrder() {
         Payment other = new Payment();
         other.setUserId(9L);
+        other.setProvider("ABB");
+        Payment mineButNotAbb = new Payment();
+        mineButNotAbb.setUserId(7L);
+        mineButNotAbb.setProvider("EPOINT");
+        when(paymentRepository.findByOrderId("B")).thenReturn(Optional.of(mineButNotAbb));
         when(paymentRepository.findByOrderId("A")).thenReturn(Optional.of(other));
         when(paymentRepository.findByOrderId("missing")).thenReturn(Optional.empty());
 
         assertEquals("Ödəniş tapılmadı", service.getTransactionStatus("A", "1", 7L).message());
         assertEquals("Ödəniş tapılmadı", service.getTransactionStatus("missing", "1", 7L).message());
+        assertEquals("Ödəniş tapılmadı", service.getTransactionStatus("B", "1", 7L).message());
     }
 }
