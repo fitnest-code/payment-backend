@@ -601,8 +601,12 @@ public class BolOdeApplicationService {
     }
 
     /** Counted in characters as the customer sees them, so an emoji is not two. Too long is refused, never cut. */
-    static String normalizeCancelReason(String raw) {
-        String reason = raw == null ? "" : raw.strip();
+    public static final String LEGACY_CANCEL_REASON = "Müştəri tətbiqdən ləğv etdi";
+
+    public static String normalizeCancelReason(String raw) {
+        // shortcut: no body = shipped iOS (BolOdeEndpoint .cancel sends none); drop once iOS sends a reason.
+        if (raw == null) return LEGACY_CANCEL_REASON;
+        String reason = raw.strip();
         if (reason.isEmpty()) {
             throw new BadRequestException("Ləğv səbəbi məcburidir");
         }

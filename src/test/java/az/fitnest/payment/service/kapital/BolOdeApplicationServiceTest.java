@@ -188,11 +188,12 @@ class BolOdeApplicationServiceTest {
 
     @Test
     void cancelNeedsAReasonOfAtMostHundredCharacters() {
-        for (String bad : new String[]{null, "", "  \n ", "ə".repeat(101)}) {
+        for (String bad : new String[]{"", "  \n ", "ə".repeat(101)}) {
             assertThrows(BadRequestException.class, () -> service.cancel(USER, 11L, bad));
         }
         verify(applicationRepository, never()).save(any());
 
+        assertEquals(BolOdeApplicationService.LEGACY_CANCEL_REASON, BolOdeApplicationService.normalizeCancelReason(null));
         for (String ok : new String[]{"ə".repeat(100), "😀".repeat(100)}) {
             BolOdeApplication a = app(BolOdeApplicationStatus.NEW);
             when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));

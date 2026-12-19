@@ -60,7 +60,7 @@ class RefundEndpointsAccessTest {
             }
             mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                             .get("/payment/abb/action/status/X").header("X-User-Id", "7").header("X-Scopes", "USER"))
-                    .andExpect(status().isUnauthorized());
+                    .andExpect(status().isOk()); // apps poll it; the controller limits it to the owner
         }
     }
 

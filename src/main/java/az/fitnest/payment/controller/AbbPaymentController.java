@@ -394,15 +394,20 @@ public class AbbPaymentController {
             description = "Bankdan müəyyən əməliyyatın mövcud statusunu soruşur. " +
                     "orderId: orijinal ORDER, originalTrtype: orijinal əməliyyatın TRTYPE-ı (məs: '1')."
     )
+    // Both apps poll this after an ABB payment: customers see only their own order, admins any.
     @GetMapping("/payment/abb/action/status/{orderId}")
-    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<AbbTransactionActionResponse> getTransactionStatus(
             @PathVariable String orderId,
-            @RequestParam(defaultValue = "1") String originalTrtype) {
+            @RequestParam(defaultValue = "1") String originalTrtype,
+            Authentication authentication) {
+        Long customerId = isAdmin(authentication) ? null : extractUserId(authentication);
+        if (customerId == null && !isAdmin(authentication)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         log.info("[ABB][Controller] /action/status called: orderId={}, originalTrtype={}",
                 orderId, originalTrtype);
         try {
-            return ResponseEntity.ok(abbIntegrationService.getTransactionStatus(orderId, originalTrtype));
+            return ResponseEntity.ok(abbIntegrationService.getTransactionStatus(orderId, originalTrtype, customerId));
         } catch (Exception e) {
             log.error("[ABB][Controller] /action/status error: {}", e.getMessage(), e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
@@ -413,6 +418,11 @@ public class AbbPaymentController {
     // ══════════════════════════════════════════════════════════════════════════
     // Köməkçi metodlar
     // ══════════════════════════════════════════════════════════════════════════
+
+    private static boolean isAdmin(Authentication authentication) {
+        return authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+    }
 
     private Long extractUserId(Authentication authentication) {
         return authentication != null ? (Long) authentication.getPrincipal() : null;
