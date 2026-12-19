@@ -47,15 +47,25 @@ public class PaymentAdminController {
     @GetMapping
     public ResponseEntity<?> getAllPayments(
             @RequestParam(required = false) Integer page,
-            @RequestParam(required = false) Integer size
+            @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String cardBrand,
+            @RequestParam(required = false) String from,
+            @RequestParam(required = false) String to
     ) {
-        if (page != null || size != null) {
-            int pageNum = page != null ? Math.max(0, page - 1) : 0;
-            int pageSize = size != null && size > 0 ? size : 10;
-            org.springframework.data.domain.Pageable pageable = org.springframework.data.domain.PageRequest.of(pageNum, pageSize);
-            return ResponseEntity.ok(userPaymentService.getAllPaymentsPaginated(pageable));
+        boolean paged = page != null || size != null || search != null || status != null
+                || cardBrand != null || from != null || to != null;
+        if (!paged) {
+            return ResponseEntity.ok(userPaymentService.getAllPayments());
         }
-        return ResponseEntity.ok(userPaymentService.getAllPayments());
+        int pageNum = page != null ? Math.max(0, page - 1) : 0;
+        int pageSize = size != null && size > 0 ? Math.min(size, 100) : 20;
+        var pageable = org.springframework.data.domain.PageRequest.of(pageNum, pageSize,
+                org.springframework.data.domain.Sort.by(
+                        org.springframework.data.domain.Sort.Order.desc("createdDate"),
+                        org.springframework.data.domain.Sort.Order.desc("id")));
+        return ResponseEntity.ok(userPaymentService.searchPaymentsAdmin(search, status, cardBrand, from, to, pageable));
     }
 
     @Operation(

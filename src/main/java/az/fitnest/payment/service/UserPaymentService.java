@@ -322,15 +322,20 @@ public class UserPaymentService {
     }
 
     public PaginatedResponse<PaymentResponse> getAllPaymentsPaginated(org.springframework.data.domain.Pageable pageable) {
-        log.info("Admin: fetching paginated payments with pageable: {}", pageable);
-        org.springframework.data.domain.Page<Payment> page = paymentRepository.findAll(pageable);
+        return searchPaymentsAdmin(null, null, null, null, null, pageable);
+    }
+
+    /** One page query (+ one count query when needed); filters and sort run in SQL. */
+    public PaginatedResponse<PaymentResponse> searchPaymentsAdmin(String search, String status, String cardBrand,
+                                                                 String from, String to,
+                                                                 org.springframework.data.domain.Pageable pageable) {
+        var spec = az.fitnest.payment.repository.PaymentAdminSpecifications.of(search, status, cardBrand, from, to);
+        org.springframework.data.domain.Page<Payment> page = paymentRepository.findAll(spec, pageable);
         var userNameCache = buildUserNameCache(page.getContent());
         List<PaymentResponse> content = page.getContent().stream()
                 .map(payment -> mapToPaymentResponse(payment, "AZ", userNameCache))
                 .collect(Collectors.toList());
-        org.springframework.data.domain.Page<PaymentResponse> responsePage = 
-                new org.springframework.data.domain.PageImpl<>(content, pageable, page.getTotalElements());
-        return PaginatedResponse.of(responsePage);
+        return PaginatedResponse.of(new org.springframework.data.domain.PageImpl<>(content, pageable, page.getTotalElements()));
     }
 
     public PaymentResponse getPaymentByIdAdmin(Long paymentId) {

@@ -12,7 +12,8 @@ import java.util.List;
 import java.util.Optional;
 
 @Repository
-public interface PaymentRepository extends JpaRepository<Payment, Long> {
+public interface PaymentRepository extends JpaRepository<Payment, Long>,
+        org.springframework.data.jpa.repository.JpaSpecificationExecutor<Payment> {
     Optional<Payment> findByOrderId(String orderId);
 
     Optional<Payment> findByTransactionId(String transactionId);
