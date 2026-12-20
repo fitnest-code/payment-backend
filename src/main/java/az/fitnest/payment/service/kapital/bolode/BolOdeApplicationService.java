@@ -16,6 +16,8 @@ import az.fitnest.payment.model.enums.BolOdeApplicationStatus;
 import az.fitnest.payment.repository.BolOdeApplicationEventRepository;
 import az.fitnest.payment.repository.BolOdeApplicationRepository;
 import az.fitnest.payment.repository.PaymentRepository;
+import az.fitnest.payment.security.pii.FinCodeConverter;
+import az.fitnest.payment.security.pii.PiiCipher;
 import az.fitnest.payment.service.checkout.SubscriptionCheckoutService;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
@@ -71,6 +73,7 @@ public class BolOdeApplicationService {
     private final UserSubscriptionGrpcClient subscriptionClient;
     private final CoinNotificationPublisher notifier;
     private final az.fitnest.payment.client.UserGrpcClient userClient;
+    private final PiiCipher piiCipher;
 
     // ------------------------------------------------------------------ user
 
@@ -124,6 +127,7 @@ public class BolOdeApplicationService {
         app.setPaymentReference(reference);
         app.setUserId(userId);
         app.setFinCode(fin);
+        app.setFinHash(finSearchHash(piiCipher, fin));
         app.setBirthDate(request.getBirthDate());
         app.setContactPhone(contactPhone);
         app.setExtraPhone1(extra1);
@@ -311,7 +315,7 @@ public class BolOdeApplicationService {
                         cb.like(cb.lower(root.get("displayId")), like, '\\'),
                         cb.like(cb.lower(root.get("paymentReference")), like, '\\'),
                         cb.like(cb.lower(root.get("contactPhone")), like, '\\'),
-                        cb.equal(root.get("finCode"), query.trim().toUpperCase())));
+                        cb.equal(root.get("finHash"), finSearchHash(piiCipher, query.trim().toUpperCase(java.util.Locale.ROOT)))));
             }
             return cb.and(p.toArray(new Predicate[0]));
         };
@@ -610,6 +614,11 @@ public class BolOdeApplicationService {
         }
         long left = WAIT_SLA.minus(Duration.between(app.getCreatedAt(), Instant.now())).getSeconds();
         return Math.max(0, left);
+    }
+
+    /** The FIN's search hash; the FIN must already be normalized (trimmed, upper case). */
+    static String finSearchHash(PiiCipher cipher, String normalizedFin) {
+        return cipher.searchHash(normalizedFin, FinCodeConverter.PURPOSE);
     }
 
     static String normalizeFin(String raw) {

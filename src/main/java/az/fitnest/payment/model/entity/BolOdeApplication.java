@@ -1,7 +1,9 @@
 package az.fitnest.payment.model.entity;
 
 import az.fitnest.payment.model.enums.BolOdeApplicationStatus;
+import az.fitnest.payment.security.pii.FinCodeConverter;
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -22,7 +24,8 @@ import java.time.LocalDate;
 // The admin list filters by status or assignee, newest first; created by ddl-auto like the table itself.
 @Table(name = "bol_ode_applications", indexes = {
         @Index(name = "idx_bol_ode_status_created", columnList = "status, created_at DESC"),
-        @Index(name = "idx_bol_ode_assignee_created", columnList = "assigned_admin_user_id, created_at DESC")
+        @Index(name = "idx_bol_ode_assignee_created", columnList = "assigned_admin_user_id, created_at DESC"),
+        @Index(name = "idx_bol_ode_fin_hash", columnList = "fin_hash")
 })
 @Getter
 @Setter
@@ -41,8 +44,15 @@ public class BolOdeApplication extends BaseEntity {
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
-    @Column(name = "fin_code", nullable = false, length = 16)
+    /** Encrypted at rest (AES-256-GCM, see PiiCipher); never log or expose it unmasked outside the admin detail. */
+    @Convert(converter = FinCodeConverter.class)
+    // Written once at creation; later updates never touch it (and never re-encrypt it).
+    @Column(name = "fin_code", nullable = false, length = 128, updatable = false)
     private String finCode;
+
+    /** Keyed hash of the FIN for exact-match search (the ciphertext differs on every write). */
+    @Column(name = "fin_hash", length = 64, updatable = false)
+    private String finHash;
 
     @Column(name = "birth_date", nullable = false)
     private LocalDate birthDate;

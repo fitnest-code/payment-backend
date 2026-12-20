@@ -56,6 +56,9 @@ class BolOdeApplicationServiceTest {
     private az.fitnest.payment.service.coin.CoinNotificationPublisher notifier;
     @Mock
     private az.fitnest.payment.client.UserGrpcClient userClient;
+    @Mock
+    private az.fitnest.payment.security.pii.PiiCipher piiCipher;
+
     @InjectMocks
     private BolOdeApplicationService service;
 
