@@ -266,6 +266,12 @@ public class BolOdeApplicationService {
 
     // ----------------------------------------------------------------- admin
 
+    /** A LIKE pattern for "contains", lower case; the admin's %, _ and \\ are matched as typed (escape \\). */
+    public static String containsPattern(String query) {
+        return "%" + query.trim().toLowerCase(java.util.Locale.ROOT)
+                .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+    }
+
     @Transactional(readOnly = true)
     public BolOdeAdminCounts adminCounts() {
         java.util.Map<BolOdeApplicationStatus, Long> byStatus = new java.util.EnumMap<>(BolOdeApplicationStatus.class);
@@ -299,12 +305,12 @@ public class BolOdeApplicationService {
                 p.add(cb.equal(root.get("assignedAdminUserId"), assignedAdminUserId));
             }
             if (query != null && !query.isBlank()) {
-                String like = "%" + query.trim().toLowerCase() + "%";
+                String like = containsPattern(query);
                 // FIN is matched exactly (never partially) so search cannot be used to enumerate PII.
                 p.add(cb.or(
-                        cb.like(cb.lower(root.get("displayId")), like),
-                        cb.like(cb.lower(root.get("paymentReference")), like),
-                        cb.like(cb.lower(root.get("contactPhone")), like),
+                        cb.like(cb.lower(root.get("displayId")), like, '\\'),
+                        cb.like(cb.lower(root.get("paymentReference")), like, '\\'),
+                        cb.like(cb.lower(root.get("contactPhone")), like, '\\'),
                         cb.equal(root.get("finCode"), query.trim().toUpperCase())));
             }
             return cb.and(p.toArray(new Predicate[0]));
@@ -779,21 +785,20 @@ public class BolOdeApplicationService {
     }
 
     private BolOdeAdminListItem toAdminListItem(BolOdeApplication app) {
-        return BolOdeAdminListItem.builder()
-                .id(app.getId())
-                .displayId(app.getDisplayId())
-                .userId(app.getUserId())
-                .maskedFin(BolOdeMasking.maskFin(app.getFinCode()))
-                .contactPhone(app.getContactPhone())
-                .packageName(app.getPackageName())
-                .durationMonths(app.getDurationMonths())
-                .finalAmount(app.getFinalAmount())
-                .status(app.getStatus().name())
-                .assignedAdminUserId(app.getAssignedAdminUserId())
-                .waitRemainingSeconds(waitRemainingSeconds(app))
-                .createdAt(app.getCreatedAt())
-                .updatedAt(app.getUpdatedAt())
-                .build();
+        return new BolOdeAdminListItem(
+                app.getId(),
+                app.getDisplayId(),
+                app.getUserId(),
+                BolOdeMasking.maskFin(app.getFinCode()),
+                app.getContactPhone(),
+                app.getPackageName(),
+                app.getDurationMonths(),
+                app.getFinalAmount(),
+                app.getStatus().name(),
+                app.getAssignedAdminUserId(),
+                waitRemainingSeconds(app),
+                app.getCreatedAt(),
+                app.getUpdatedAt());
     }
 
     private BolOdeAdminDetail toAdminDetail(BolOdeApplication app) {

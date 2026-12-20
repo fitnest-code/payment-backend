@@ -7,6 +7,7 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
+import jakarta.persistence.Index;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -18,7 +19,11 @@ import java.time.LocalDate;
 
 /** Manual Kapital "Böl ödə" application (see V15 migration for the why). */
 @Entity
-@Table(name = "bol_ode_applications")
+// The admin list filters by status or assignee, newest first; created by ddl-auto like the table itself.
+@Table(name = "bol_ode_applications", indexes = {
+        @Index(name = "idx_bol_ode_status_created", columnList = "status, created_at DESC"),
+        @Index(name = "idx_bol_ode_assignee_created", columnList = "assigned_admin_user_id, created_at DESC")
+})
 @Getter
 @Setter
 @NoArgsConstructor

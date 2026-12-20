@@ -555,4 +555,10 @@ class BolOdeApplicationServiceTest {
         assertEquals(0L, counts.byStatus().get(BolOdeApplicationStatus.DECLINED));
         assertEquals(BolOdeApplicationStatus.values().length, counts.byStatus().size());
     }
+
+    @Test
+    void searchMatchesTheAdminsWildcardsAsTyped() {
+        assertEquals("%bö-12%", BolOdeApplicationService.containsPattern("  BÖ-12 "));
+        assertEquals("%50\\%\\_x\\\\%", BolOdeApplicationService.containsPattern("50%_x\\"));
+    }
 }
