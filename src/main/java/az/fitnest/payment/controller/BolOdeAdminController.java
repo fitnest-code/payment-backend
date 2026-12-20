@@ -33,6 +33,12 @@ public class BolOdeAdminController {
         return service.adminList(status, query, userId, assignedAdminUserId, page, size);
     }
 
+    /** Applications per status, for the list's cards. */
+    @GetMapping("/counts")
+    public BolOdeAdminCounts counts() {
+        return service.adminCounts();
+    }
+
     @GetMapping("/{id}")
     public BolOdeAdminDetail detail(@PathVariable Long id) {
         return service.adminDetail(id);

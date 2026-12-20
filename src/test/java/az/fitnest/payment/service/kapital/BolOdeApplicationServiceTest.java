@@ -540,4 +540,19 @@ class BolOdeApplicationServiceTest {
         assertEquals(0, service.waitRemainingSeconds(app(BolOdeApplicationStatus.APPROVED)));
         assertTrue(service.waitRemainingSeconds(app(BolOdeApplicationStatus.NEW)) > 0);
     }
+
+    @Test
+    void adminCountsListsEveryStatusWithZeroForEmptyOnes() {
+        when(applicationRepository.countPerStatus()).thenReturn(java.util.List.of(
+                new Object[]{BolOdeApplicationStatus.NEW, 3L},
+                new Object[]{BolOdeApplicationStatus.APPROVED, 5L}));
+
+        var counts = service.adminCounts();
+
+        assertEquals(8L, counts.total());
+        assertEquals(3L, counts.byStatus().get(BolOdeApplicationStatus.NEW));
+        assertEquals(5L, counts.byStatus().get(BolOdeApplicationStatus.APPROVED));
+        assertEquals(0L, counts.byStatus().get(BolOdeApplicationStatus.DECLINED));
+        assertEquals(BolOdeApplicationStatus.values().length, counts.byStatus().size());
+    }
 }

@@ -267,6 +267,20 @@ public class BolOdeApplicationService {
     // ----------------------------------------------------------------- admin
 
     @Transactional(readOnly = true)
+    public BolOdeAdminCounts adminCounts() {
+        java.util.Map<BolOdeApplicationStatus, Long> byStatus = new java.util.EnumMap<>(BolOdeApplicationStatus.class);
+        for (BolOdeApplicationStatus status : BolOdeApplicationStatus.values()) {
+            byStatus.put(status, 0L);
+        }
+        for (Object[] row : applicationRepository.countPerStatus()) {
+            if (row[0] instanceof BolOdeApplicationStatus status) {
+                byStatus.put(status, ((Number) row[1]).longValue());
+            }
+        }
+        return new BolOdeAdminCounts(byStatus.values().stream().mapToLong(Long::longValue).sum(), byStatus);
+    }
+
+    @Transactional(readOnly = true)
     public Page<BolOdeAdminListItem> adminList(BolOdeApplicationStatus status,
                                                String query,
                                                Long userId,

@@ -32,6 +32,10 @@ public interface BolOdeApplicationRepository
 
     Optional<BolOdeApplication> findByPaymentReference(String paymentReference);
 
+    /** Admin list cards: one row per status that has applications. */
+    @Query("SELECT a.status, COUNT(a) FROM BolOdeApplication a GROUP BY a.status")
+    java.util.List<Object[]> countPerStatus();
+
     /** Row lock so concurrent cancel / admin PATCH cannot interleave status transitions. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT a FROM BolOdeApplication a WHERE a.id = :id")
