@@ -71,6 +71,10 @@ public class BnplIntegrationService {
 
     /** Result of {@link #applyCallback} when ABB could not confirm an unauthenticated COMPLETED callback. */
     static final String UNVERIFIED_BANK_UNAVAILABLE = "UNVERIFIED:BANK_UNAVAILABLE";
+    /** ABB's question inside a callback, leaving room in ABB's 5 s answer window. */
+    static final Duration CALLBACK_ABB_TIMEOUT = Duration.ofSeconds(3);
+    /** Open callback events older than this are closed so they cannot clog the retry queue. */
+    static final Duration CALLBACK_EVENT_MAX_AGE = Duration.ofHours(24);
 
     private record CallbackAuth(boolean signatureValid, boolean basicValid) {
         boolean authenticated() {
@@ -337,7 +341,9 @@ public class BnplIntegrationService {
             settleCallbackEvent(event, applyCallback(found.get(), payload, raw, auth.authenticated()), "APPLIED:");
         } catch (Exception e) {
             log.error("[BNPL][Callback] Failed to apply orderId={}", payload.getOrderId(), e);
-            paymentStore.markCallbackEventProcessed(event, "ERROR:" + e.getMessage());
+            // Not final: ABB's retry (same callback id) and the retry job may still apply it.
+            paymentStore.markCallbackEventResult(event, "ERROR:" + e.getMessage());
+            releaseDedupe(callbackId);
             throw e;
         }
     }
@@ -422,7 +428,7 @@ public class BnplIntegrationService {
         }
         BnplAbbOrderDetail detail;
         try {
-            detail = restClient.getOrder(abbOrderIdOf(payment));
+            detail = restClient.getOrder(abbOrderIdOf(payment), CALLBACK_ABB_TIMEOUT);
         } catch (Exception e) {
             log.warn("[BNPL][Callback] Unsigned {} not confirmed, ABB unreachable orderId={}: {}",
                     claimed, payload.getOrderId(), e.getMessage());
@@ -487,6 +493,17 @@ public class BnplIntegrationService {
         }
 
         return new CallbackAuth(signatureValid, basicValid);
+    }
+
+    private void releaseDedupe(String callbackId) {
+        if (callbackId == null || callbackId.isBlank()) {
+            return;
+        }
+        try {
+            redisTemplate.delete(CALLBACK_DEDUPE_PREFIX + callbackId);
+        } catch (Exception e) {
+            log.warn("[BNPL][Callback] Redis dedupe release failed: {}", e.getMessage());
+        }
     }
 
     private boolean isDuplicateCallback(String callbackId) {
@@ -818,7 +835,13 @@ public class BnplIntegrationService {
         if (!properties.isReconcileEnabled()) {
             return;
         }
+        LocalDateTime tooOld = LocalDateTime.now().minus(CALLBACK_EVENT_MAX_AGE);
         for (AbbBnplCallbackEvent event : paymentStore.findUnprocessedCallbacks()) {
+            if (event.getReceivedAt() != null && event.getReceivedAt().isBefore(tooOld)) {
+                // The order's own reconciliation asks ABB directly; this event can no longer help.
+                paymentStore.markCallbackEventProcessed(event, "EXPIRED:" + event.getProcessingResult());
+                continue;
+            }
             if (event.getPayload() == null || event.getAbbOrderId() == null) {
                 continue;
             }

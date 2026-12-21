@@ -67,7 +67,7 @@ class BnplCallbackVerificationTest {
 
     @Test
     void unsignedCompletedIsNotCompletedWhenAbbSaysInit() {
-        when(abb.getOrder(2830L)).thenReturn(detail("INIT"));
+        when(abb.getOrder(eq(2830L), any(java.time.Duration.class))).thenReturn(detail("INIT"));
 
         service.processCallback(completed(), null, null);
 
@@ -80,7 +80,7 @@ class BnplCallbackVerificationTest {
 
     @Test
     void unsignedCompletedIsLeftOpenWhenAbbIsDown() {
-        when(abb.getOrder(2830L)).thenThrow(new BnplPaymentException("BNPL_BANK_ERROR", "down"));
+        when(abb.getOrder(eq(2830L), any(java.time.Duration.class))).thenThrow(new BnplPaymentException("BNPL_BANK_ERROR", "down"));
 
         service.processCallback(completed(), null, null);
 
@@ -97,21 +97,21 @@ class BnplCallbackVerificationTest {
         payment.setOrderId(null);
         when(payments.findByOrderId("2830")).thenReturn(Optional.empty());
         when(payments.findByTransactionId("REF")).thenReturn(Optional.of(payment));
-        when(abb.getOrder(2830L)).thenReturn(detail("COMPLETED"));
+        when(abb.getOrder(eq(2830L), any(java.time.Duration.class))).thenReturn(detail("COMPLETED"));
         BnplCallbackPayload forged = completed();
         forged.setReference("REF");
 
         service.processCallback(forged, null, null);
 
         assertEquals("INIT", payment.getCode());
-        verify(abb, never()).getOrder(org.mockito.ArgumentMatchers.anyLong());
+        verify(abb, never()).getOrder(org.mockito.ArgumentMatchers.anyLong(), any(java.time.Duration.class));
         verify(subscriptions, never()).assignFromPaymentDescription(any(), eq(false));
         assertEquals("UNVERIFIED:BANK_UNAVAILABLE", savedEvent().getProcessingResult());
     }
 
     @Test
     void unsignedCompletedIsAppliedWhenAbbConfirms() {
-        when(abb.getOrder(2830L)).thenReturn(detail("COMPLETED"));
+        when(abb.getOrder(eq(2830L), any(java.time.Duration.class))).thenReturn(detail("COMPLETED"));
 
         service.processCallback(completed(), null, null);
 
@@ -126,7 +126,7 @@ class BnplCallbackVerificationTest {
         // Forged: would cancel the subscription and book a refund.
         payment.setCode("COMPLETED");
         payment.setStatus("SUCCESS");
-        when(abb.getOrder(2830L)).thenReturn(detail("COMPLETED"));
+        when(abb.getOrder(eq(2830L), any(java.time.Duration.class))).thenReturn(detail("COMPLETED"));
         BnplCallbackPayload forged = completed();
         forged.setStatus("REVERSED");
 
@@ -148,7 +148,7 @@ class BnplCallbackVerificationTest {
         service.processCallback(forged, null, null);
 
         // Same status as stored: no ABB call, nothing booked.
-        verify(abb, never()).getOrder(org.mockito.ArgumentMatchers.anyLong());
+        verify(abb, never()).getOrder(org.mockito.ArgumentMatchers.anyLong(), any(java.time.Duration.class));
         assertEquals("{}", payment.getBankResponse());
         assertEquals("NOOP:COMPLETED", savedEvent().getProcessingResult().replace("APPLIED:", ""));
     }
@@ -163,7 +163,7 @@ class BnplCallbackVerificationTest {
                 new BnplIntegrationService.CallbackHeaders(null, null, null, basic), null);
 
         assertEquals("COMPLETED", payment.getCode());
-        verify(abb, never()).getOrder(org.mockito.ArgumentMatchers.anyLong());
+        verify(abb, never()).getOrder(org.mockito.ArgumentMatchers.anyLong(), any(java.time.Duration.class));
         verify(subscriptions).assignFromPaymentDescription(payment, false);
     }
 
@@ -174,7 +174,48 @@ class BnplCallbackVerificationTest {
         service.processCallback(completed(), null, null);
 
         assertEquals("COMPLETED", payment.getCode());
-        verify(abb, never()).getOrder(org.mockito.ArgumentMatchers.anyLong());
+        verify(abb, never()).getOrder(org.mockito.ArgumentMatchers.anyLong(), any(java.time.Duration.class));
+    }
+
+    @Test
+    void unsignedCallbackAsksAbbWithTheShortCallbackTimeout() {
+        when(abb.getOrder(eq(2830L), any(java.time.Duration.class))).thenReturn(detail("INIT"));
+
+        service.processCallback(completed(), null, null);
+
+        verify(abb).getOrder(2830L, BnplIntegrationService.CALLBACK_ABB_TIMEOUT);
+        verify(abb, never()).getOrder(2830L);
+    }
+
+    @Test
+    void aFailedCallbackStaysOpenForTheRetry() {
+        when(abb.getOrder(eq(2830L), any(java.time.Duration.class))).thenReturn(detail("COMPLETED"));
+        org.mockito.Mockito.doThrow(new RuntimeException("order-backend down"))
+                .when(subscriptions).assignFromPaymentDescription(any(), eq(false));
+
+        org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class,
+                () -> service.processCallback(completed(), null, null));
+
+        AbbBnplCallbackEvent event = savedEvent();
+        assertFalse(event.getProcessed());
+        assertEquals("ERROR:order-backend down", event.getProcessingResult());
+    }
+
+    @Test
+    void oldOpenCallbackEventsAreClosedSoTheyCannotClogTheRetryQueue() {
+        properties.setReconcileEnabled(true);
+        AbbBnplCallbackEvent stale = new AbbBnplCallbackEvent();
+        stale.setAbbOrderId("2830");
+        stale.setPayload("{}");
+        stale.setProcessingResult("UNVERIFIED:BANK_UNAVAILABLE");
+        stale.setReceivedAt(java.time.LocalDateTime.now().minusDays(2));
+        when(events.findTop50ByProcessedFalseOrderByReceivedAtAsc()).thenReturn(java.util.List.of(stale));
+
+        service.retryOrphanCallbacks();
+
+        assertTrue(stale.getProcessed());
+        assertEquals("EXPIRED:UNVERIFIED:BANK_UNAVAILABLE", stale.getProcessingResult());
+        verify(abb, never()).getOrder(org.mockito.ArgumentMatchers.anyLong(), any(java.time.Duration.class));
     }
 
     @Test

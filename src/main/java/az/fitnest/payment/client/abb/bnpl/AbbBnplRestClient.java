@@ -45,30 +45,39 @@ public class AbbBnplRestClient {
 
     public BnplAbbSubmitResponse submitOrder(BnplAbbSubmitRequest body) {
         String json = writeJson(body);
-        HttpResponse<String> response = send("POST", "/bnpl/orders", json, true);
+        HttpResponse<String> response = send("POST", "/bnpl/orders", json, true, defaultTimeout());
         return readJson(response.body(), BnplAbbSubmitResponse.class);
     }
 
     public BnplAbbOrderDetail getOrder(long orderId) {
-        HttpResponse<String> response = send("GET", "/bnpl/orders/" + orderId, null, true);
+        return getOrder(orderId, defaultTimeout());
+    }
+
+    /** With a shorter timeout, e.g. inside a callback that must answer ABB within 5 s. */
+    public BnplAbbOrderDetail getOrder(long orderId, Duration timeout) {
+        HttpResponse<String> response = send("GET", "/bnpl/orders/" + orderId, null, true, timeout);
         return readJson(response.body(), BnplAbbOrderDetail.class);
     }
 
     public void fullReverse(long orderId) {
-        send("PUT", "/bnpl/orders/" + orderId + "/reverse", null, true);
+        send("PUT", "/bnpl/orders/" + orderId + "/reverse", null, true, defaultTimeout());
     }
 
     public void partialReverse(long orderId, double amount) {
         String json = writeJson(Map.of("amount", amount));
-        send("PUT", "/bnpl/orders/" + orderId + "/partial-reverse", json, true);
+        send("PUT", "/bnpl/orders/" + orderId + "/partial-reverse", json, true, defaultTimeout());
     }
 
-    private HttpResponse<String> send(String method, String path, String jsonBody, boolean retryOn401) {
+    private Duration defaultTimeout() {
+        return Duration.ofMillis(properties.getTimeoutMs());
+    }
+
+    private HttpResponse<String> send(String method, String path, String jsonBody, boolean retryOn401, Duration timeout) {
         try {
             String token = tokenService.getAccessToken();
             HttpRequest.Builder builder = HttpRequest.newBuilder()
                     .uri(URI.create(baseUrl() + path))
-                    .timeout(Duration.ofMillis(properties.getTimeoutMs()))
+                    .timeout(timeout)
                     .header("Authorization", "Bearer " + token)
                     .header("Accept", "application/json");
 
@@ -93,7 +102,7 @@ public class AbbBnplRestClient {
             if (response.statusCode() == 401 && retryOn401) {
                 log.warn("[BNPL][Client] 401 — refreshing token and retrying {}", path);
                 tokenService.invalidate();
-                return send(method, path, jsonBody, false);
+                return send(method, path, jsonBody, false, timeout);
             }
 
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
