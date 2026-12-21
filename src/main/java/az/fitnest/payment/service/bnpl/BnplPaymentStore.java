@@ -334,6 +334,13 @@ public class BnplPaymentStore {
         callbackEventRepository.save(event);
     }
 
+    /** Records the outcome but keeps the event open for the retry job. */
+    @Transactional
+    public void markCallbackEventResult(AbbBnplCallbackEvent event, String result) {
+        event.setProcessingResult(result != null && result.length() > 512 ? result.substring(0, 512) : result);
+        callbackEventRepository.save(event);
+    }
+
     @Transactional(readOnly = true)
     public List<AbbBnplCallbackEvent> findUnprocessedCallbacks() {
         return callbackEventRepository.findTop50ByProcessedFalseOrderByReceivedAtAsc();
@@ -375,6 +382,11 @@ public class BnplPaymentStore {
             return n.intValue();
         }
         return null;
+    }
+
+    /** Masked phone kept with the order (PII is not stored in full). */
+    public String readPhone(Payment payment) {
+        return readMeta(payment.getBankResponse()).get("phone") instanceof String phone ? phone : null;
     }
 
     /** The plan name without the " - option 7" part that only the bank needs. */

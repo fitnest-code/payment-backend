@@ -79,6 +79,15 @@ public class AbbBnplProperties {
     /** When true a valid X-Signature is mandatory for callbacks. */
     private boolean callbackRequireSignature = false;
 
+    /**
+     * When true a COMPLETED callback that carries neither a valid HMAC signature nor valid Basic
+     * Auth is confirmed with ABB (get order) before anything is completed.
+     */
+    private boolean callbackVerifyUnsigned = true;
+
+    /** Minimum seconds between two admin "check with the bank" refreshes of the same order. */
+    private int adminRefreshCooldownSeconds = 30;
+
     /** When true X-ABB-Timestamp is mandatory and must be fresh. */
     private boolean callbackRequireTimestamp = false;
 

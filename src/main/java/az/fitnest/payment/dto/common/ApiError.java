@@ -12,5 +12,7 @@ public record ApiError(
     Integer status,
     String path,
     OffsetDateTime timestamp,
-    Object details
+    Object details,
+    /** Only set for rate-limited answers (BNPL admin refresh cooldown). */
+    Integer retryAfterSeconds
 ) {}

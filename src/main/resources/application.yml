@@ -213,6 +213,9 @@ abb-bnpl:
   callback-hmac-secret: ${ABB_BNPL_CALLBACK_HMAC_SECRET:}
   # When true a valid X-Signature is mandatory (enable in prod once ABB shares the secret)
   callback-require-signature: ${ABB_BNPL_CALLBACK_REQUIRE_SIGNATURE:false}
+  # Unauthenticated COMPLETED callbacks are confirmed with ABB before completing (SCRUM-314)
+  callback-verify-unsigned: ${ABB_BNPL_CALLBACK_VERIFY_UNSIGNED:true}
+  admin-refresh-cooldown-seconds: ${ABB_BNPL_ADMIN_REFRESH_COOLDOWN_SECONDS:30}
   # X-ABB-Timestamp replay protection
   callback-require-timestamp: ${ABB_BNPL_CALLBACK_REQUIRE_TIMESTAMP:false}
   callback-timestamp-tolerance-seconds: ${ABB_BNPL_CALLBACK_TIMESTAMP_TOLERANCE:300}

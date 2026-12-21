@@ -8,8 +8,10 @@ import az.fitnest.payment.dto.abb.bnpl.*;
 import az.fitnest.payment.exception.BnplMaintenanceException;
 import az.fitnest.payment.exception.BnplPaymentException;
 import az.fitnest.payment.model.entity.AbbBnplCallbackEvent;
+import az.fitnest.payment.model.entity.AbbBnplStatusEvent;
 import az.fitnest.payment.model.entity.Payment;
 import az.fitnest.payment.model.enums.BnplOrderStatus;
+import az.fitnest.payment.service.bnpl.AbbBnplHistoryRecorder;
 import az.fitnest.payment.service.bnpl.BnplContractRules;
 import az.fitnest.payment.service.bnpl.BnplPaymentStore;
 import az.fitnest.payment.service.coin.CoinCheckoutHelper;
@@ -65,6 +67,16 @@ public class BnplIntegrationService {
     private final ObjectMapper objectMapper;
     private final CoinCheckoutHelper coinCheckoutHelper;
     private final UserSubscriptionGrpcClient userSubscriptionGrpcClient;
+    private final AbbBnplHistoryRecorder history;
+
+    /** Result of {@link #applyCallback} when ABB could not confirm an unauthenticated COMPLETED callback. */
+    static final String UNVERIFIED_BANK_UNAVAILABLE = "UNVERIFIED:BANK_UNAVAILABLE";
+
+    private record CallbackAuth(boolean signatureValid, boolean basicValid) {
+        boolean authenticated() {
+            return signatureValid || basicValid;
+        }
+    }
 
     public record CallbackHeaders(String callbackId,
                                   String timestamp,
@@ -142,6 +154,9 @@ public class BnplIntegrationService {
                 request.getTerm(),
                 productName,
                 coins);
+
+        history.record(payment, AbbBnplStatusEvent.CREATED, AbbBnplStatusEvent.SYSTEM, null,
+                null, payment.getCode(), null, payment.getStatus(), BigDecimal.valueOf(netAmount), null);
 
         BnplAbbSubmitRequest abbRequest = BnplAbbSubmitRequest.builder()
                 .fin(fin)
@@ -279,7 +294,8 @@ public class BnplIntegrationService {
     public void processCallback(BnplCallbackPayload payload,
                                 CallbackHeaders headers,
                                 byte[] rawBody) {
-        boolean signatureValid = verifyCallbackAuth(headers, rawBody);
+        CallbackAuth auth = verifyCallbackAuth(headers, rawBody);
+        boolean signatureValid = auth.signatureValid();
 
         String callbackId = headers != null ? headers.callbackId() : null;
         String raw = rawBody != null ? new String(rawBody, StandardCharsets.UTF_8) : null;
@@ -318,8 +334,7 @@ public class BnplIntegrationService {
         }
 
         try {
-            String result = applyCallback(found.get(), payload, raw);
-            paymentStore.markCallbackEventProcessed(event, "APPLIED:" + result);
+            settleCallbackEvent(event, applyCallback(found.get(), payload, raw, auth.authenticated()), "APPLIED:");
         } catch (Exception e) {
             log.error("[BNPL][Callback] Failed to apply orderId={}", payload.getOrderId(), e);
             paymentStore.markCallbackEventProcessed(event, "ERROR:" + e.getMessage());
@@ -327,13 +342,34 @@ public class BnplIntegrationService {
         }
     }
 
-    private String applyCallback(Payment payment, BnplCallbackPayload payload, String raw) {
+    /**
+     * An unconfirmed completion stays unprocessed so {@link #retryOrphanCallbacks()} asks ABB again;
+     * every other outcome is final.
+     */
+    private void settleCallbackEvent(AbbBnplCallbackEvent event, String result, String appliedPrefix) {
+        if (UNVERIFIED_BANK_UNAVAILABLE.equals(result)) {
+            paymentStore.markCallbackEventResult(event, result);
+        } else if (result.startsWith("UNVERIFIED:")) {
+            paymentStore.markCallbackEventProcessed(event, result);
+        } else {
+            paymentStore.markCallbackEventProcessed(event, appliedPrefix + result);
+        }
+    }
+
+    private String applyCallback(Payment payment, BnplCallbackPayload payload, String raw, boolean authenticated) {
         BnplOrderStatus next = BnplOrderStatus.from(payload.getStatus());
         if (next == null) {
             log.warn("[BNPL][Callback] Unknown status={} orderId={}", payload.getStatus(), payload.getOrderId());
             return "UNKNOWN_STATUS";
         }
 
+        // Only a callback that would newly complete the order needs ABB's word for it.
+        if (next == BnplOrderStatus.COMPLETED && !authenticated && properties.isCallbackVerifyUnsigned()
+                && BnplOrderStatus.from(payment.getCode()) != BnplOrderStatus.COMPLETED) {
+            return confirmUnsignedCompletion(payment, payload);
+        }
+
+        String fromCode = payment.getCode();
         var update = paymentStore.applyStatus(payment.getId(), next, raw);
 
         // ABB may include partial reversal info directly in the callback. Applied even when
@@ -350,6 +386,7 @@ public class BnplIntegrationService {
         }
 
         String previousPaymentStatus = update.previousPaymentStatus();
+        history.statusChanged(AbbBnplStatusEvent.CALLBACK, fromCode, previousPaymentStatus, update.payment());
 
         if (next == BnplOrderStatus.COMPLETED && !BnplPaymentStore.STATUS_SUCCESS.equalsIgnoreCase(previousPaymentStatus)) {
             paymentSubscriptionService.assignFromPaymentDescription(update.payment(), false);
@@ -368,10 +405,41 @@ public class BnplIntegrationService {
     }
 
     /**
+     * The callback could not be authenticated (prod runs without a required signature), so it is
+     * not trusted to complete an order: ABB is asked and its answer is applied instead.
+     * If ABB cannot be reached nothing is completed; the event stays open for the next retry.
+     */
+    private String confirmUnsignedCompletion(Payment payment, BnplCallbackPayload payload) {
+        // Only the ABB id we stored ourselves is asked about: an unsigned callback could name
+        // another customer's completed order next to this reference.
+        if (payment.getOrderId() == null) {
+            log.warn("[BNPL][Callback] Unsigned COMPLETED for reference={} without a stored ABB order id, left for retry",
+                    payment.getTransactionId());
+            return UNVERIFIED_BANK_UNAVAILABLE;
+        }
+        BnplAbbOrderDetail detail;
+        try {
+            detail = restClient.getOrder(abbOrderIdOf(payment));
+        } catch (Exception e) {
+            log.warn("[BNPL][Callback] Unsigned COMPLETED not confirmed, ABB unreachable orderId={}: {}",
+                    payload.getOrderId(), e.getMessage());
+            return UNVERIFIED_BANK_UNAVAILABLE;
+        }
+        BnplOrderStatus remote = BnplOrderStatus.from(detail.getStatus());
+        if (remote != null) {
+            applyRemote(payment, remote, writeSafe(detail), AbbBnplStatusEvent.CALLBACK);
+        }
+        if (remote != BnplOrderStatus.COMPLETED) {
+            log.warn("[BNPL][Callback] Unsigned COMPLETED rejected, ABB says {} orderId={}", remote, payload.getOrderId());
+        }
+        return remote == BnplOrderStatus.COMPLETED ? remote.name() : "UNVERIFIED:" + remote;
+    }
+
+    /**
      * Callback auth: HMAC-SHA256 over the raw body is the contract. Basic Auth is kept as
      * a compatibility path for environments where ABB sends it instead.
      */
-    private boolean verifyCallbackAuth(CallbackHeaders headers, byte[] rawBody) {
+    private CallbackAuth verifyCallbackAuth(CallbackHeaders headers, byte[] rawBody) {
         String signature = headers != null ? headers.signature() : null;
         String authorization = headers != null ? headers.authorization() : null;
         String timestamp = headers != null ? headers.timestamp() : null;
@@ -415,7 +483,7 @@ public class BnplIntegrationService {
                     "X-ABB-Timestamp tələb olunur", HttpStatus.UNAUTHORIZED, false, null);
         }
 
-        return signatureValid;
+        return new CallbackAuth(signatureValid, basicValid);
     }
 
     private boolean isDuplicateCallback(String callbackId) {
@@ -453,18 +521,8 @@ public class BnplIntegrationService {
             BnplAbbOrderDetail detail = restClient.getOrder(abbOrderId);
             BnplOrderStatus remote = BnplOrderStatus.from(detail.getStatus());
             if (remote != null) {
-                var update = paymentStore.applyStatus(payment.getId(), remote, writeSafe(detail));
-                if (update.changed()) {
-                    if (remote == BnplOrderStatus.COMPLETED
-                            && !BnplPaymentStore.STATUS_SUCCESS.equalsIgnoreCase(update.previousPaymentStatus())) {
-                        paymentSubscriptionService.assignFromPaymentDescription(update.payment(), false);
-                    } else if (remote == BnplOrderStatus.REVERSED) {
-                        paymentSubscriptionService.onPaymentReversed(update.payment());
-                    } else if (BnplPaymentStore.STATUS_FAILED.equalsIgnoreCase(update.payment().getStatus())
-                            && !BnplPaymentStore.STATUS_FAILED.equalsIgnoreCase(update.previousPaymentStatus())) {
-                        paymentSubscriptionService.onPaymentFailed(update.payment());
-                    }
-                }
+                // The user-app poll is a system check, so it is logged as SCHEDULED_CHECK.
+                var update = applyRemote(payment, remote, writeSafe(detail), AbbBnplStatusEvent.SCHEDULED_CHECK);
                 // Report the persisted status, not the raw remote one: a regressive
                 // response must not make the client think COMPLETED went back to INIT.
                 payment = update.payment();
@@ -510,7 +568,7 @@ public class BnplIntegrationService {
 
     // ================================================================== REVERSE
 
-    public void fullReverse(String referenceOrAbbOrderId) {
+    public void fullReverse(String referenceOrAbbOrderId, Long adminId) {
         checkMaintenance();
         Payment payment = findPayment(referenceOrAbbOrderId)
                 .orElseThrow(() -> new BnplPaymentException("BNPL_ORDER_NOT_FOUND",
@@ -534,11 +592,13 @@ public class BnplIntegrationService {
             restClient.fullReverse(abbOrderId);
             Payment reversed = paymentStore.recordReversal(payment.getId(), fullAmount, "full-reverse");
             paymentSubscriptionService.onPaymentReversed(reversed);
+            history.record(reversed, AbbBnplStatusEvent.FULL_REVERSE, AbbBnplStatusEvent.ADMIN, adminId,
+                    payment.getCode(), reversed.getCode(), payment.getStatus(), reversed.getStatus(), fullAmount, null);
         });
         log.info("[BNPL] Full reverse done abbOrderId={}", abbOrderId);
     }
 
-    public void partialReverse(String referenceOrAbbOrderId, double amount) {
+    public void partialReverse(String referenceOrAbbOrderId, double amount, Long adminId) {
         checkMaintenance();
         BigDecimal requested = BigDecimal.valueOf(amount).setScale(2, RoundingMode.HALF_UP);
         if (requested.compareTo(BigDecimal.ONE) < 0) {
@@ -574,11 +634,16 @@ public class BnplIntegrationService {
                 Payment reversed = paymentStore.recordReversal(
                         payment.getId(), cumulative, "partial-reverse:" + requested + " (full)");
                 paymentSubscriptionService.onPaymentReversed(reversed);
+                history.record(reversed, AbbBnplStatusEvent.PARTIAL_REVERSE, AbbBnplStatusEvent.ADMIN, adminId,
+                        fresh.getCode(), reversed.getCode(), fresh.getStatus(), reversed.getStatus(), requested,
+                        "Tam məbləğ qaytarıldı");
                 log.info("[BNPL] Partial reverse completed the full amount abbOrderId={} total={}",
                         abbOrderId, cumulative);
             } else {
-                paymentStore.recordPartialReversal(payment.getId(), count, cumulative,
+                Payment partial = paymentStore.recordPartialReversal(payment.getId(), count, cumulative,
                         "partial-reverse:" + requested);
+                history.record(partial, AbbBnplStatusEvent.PARTIAL_REVERSE, AbbBnplStatusEvent.ADMIN, adminId,
+                        fresh.getCode(), partial.getCode(), fresh.getStatus(), partial.getStatus(), requested, null);
                 log.info("[BNPL] Partial reverse done abbOrderId={} amount={} cumulative={}/{}",
                         abbOrderId, requested, cumulative, total);
             }
@@ -738,18 +803,9 @@ public class BnplIntegrationService {
         if (remote == null) {
             return;
         }
-        var update = paymentStore.applyStatus(payment.getId(), remote, writeSafe(detail));
+        var update = applyRemote(payment, remote, writeSafe(detail), AbbBnplStatusEvent.SCHEDULED_CHECK);
         if (!update.changed()) {
             return;
-        }
-        if (remote == BnplOrderStatus.COMPLETED
-                && !BnplPaymentStore.STATUS_SUCCESS.equalsIgnoreCase(update.previousPaymentStatus())) {
-            paymentSubscriptionService.assignFromPaymentDescription(update.payment(), false);
-        } else if (remote == BnplOrderStatus.REVERSED) {
-            paymentSubscriptionService.onPaymentReversed(update.payment());
-        } else if (BnplPaymentStore.STATUS_FAILED.equalsIgnoreCase(update.payment().getStatus())
-                && !BnplPaymentStore.STATUS_FAILED.equalsIgnoreCase(update.previousPaymentStatus())) {
-            paymentSubscriptionService.onPaymentFailed(update.payment());
         }
         log.info("[BNPL][Reconcile] {} → {} reference={}", payment.getCode(), remote, payment.getTransactionId());
     }
@@ -772,8 +828,9 @@ public class BnplIntegrationService {
             }
             try {
                 BnplCallbackPayload payload = objectMapper.readValue(event.getPayload(), BnplCallbackPayload.class);
-                applyCallback(payment.get(), payload, event.getPayload());
-                paymentStore.markCallbackEventProcessed(event, "APPLIED:reconciled");
+                settleCallbackEvent(event,
+                        applyCallback(payment.get(), payload, event.getPayload(), Boolean.TRUE.equals(event.getSignatureValid())),
+                        "APPLIED:reconciled:");
             } catch (Exception e) {
                 log.warn("[BNPL][Reconcile] Orphan callback retry failed eventId={}: {}",
                         event.getId(), e.getMessage());
@@ -782,6 +839,66 @@ public class BnplIntegrationService {
     }
 
     // ================================================================== HELPERS
+
+    /**
+     * Applies a status read from ABB (poll, reconciliation, admin refresh, unsigned-callback
+     * confirmation) with its side effects. {@code historySource} null = the caller writes the history row.
+     */
+    private BnplPaymentStore.StatusUpdate applyRemote(Payment payment, BnplOrderStatus remote, String raw,
+                                                      String historySource) {
+        String fromCode = payment.getCode();
+        var update = paymentStore.applyStatus(payment.getId(), remote, raw);
+        if (!update.changed()) {
+            return update;
+        }
+        if (historySource != null) {
+            history.statusChanged(historySource, fromCode, update.previousPaymentStatus(), update.payment());
+        }
+        if (remote == BnplOrderStatus.COMPLETED
+                && !BnplPaymentStore.STATUS_SUCCESS.equalsIgnoreCase(update.previousPaymentStatus())) {
+            paymentSubscriptionService.assignFromPaymentDescription(update.payment(), false);
+        } else if (remote == BnplOrderStatus.REVERSED) {
+            paymentSubscriptionService.onPaymentReversed(update.payment());
+        } else if (BnplPaymentStore.STATUS_FAILED.equalsIgnoreCase(update.payment().getStatus())
+                && !BnplPaymentStore.STATUS_FAILED.equalsIgnoreCase(update.previousPaymentStatus())) {
+            paymentSubscriptionService.onPaymentFailed(update.payment());
+        }
+        return update;
+    }
+
+    /**
+     * Admin "check with the bank": asks ABB about this order only (also when it is locally terminal,
+     * applyStatus never moves it backwards) and always writes a MANUAL_REFRESH history row.
+     * Not blocked by maintenance mode. ABB failure keeps the data and answers 502.
+     */
+    public void adminRefresh(Payment payment, Long adminId) {
+        long abbOrderId = abbOrderIdOf(payment);
+        BnplAbbOrderDetail detail;
+        try {
+            detail = restClient.getOrder(abbOrderId);
+        } catch (Exception e) {
+            log.warn("[BNPL][AdminRefresh] ABB unavailable reference={}: {}", payment.getTransactionId(), e.getMessage());
+            throw new BnplPaymentException("BNPL_BANK_UNAVAILABLE",
+                    "ABB ilə əlaqə qurulmadı. Məlumatlar dəyişmədi, bir az sonra yenidən cəhd edin.",
+                    HttpStatus.BAD_GATEWAY, true, e.getMessage());
+        }
+        BnplOrderStatus remote = BnplOrderStatus.from(detail.getStatus());
+        String fromCode = payment.getCode();
+        String fromPaymentStatus = payment.getStatus();
+        Payment after = payment;
+        String message = "ABB-də dəyişiklik yoxdur";
+        if (remote == null) {
+            message = "ABB naməlum status qaytardı: " + detail.getStatus();
+        } else {
+            var update = applyRemote(payment, remote, writeSafe(detail), null);
+            after = update.payment();
+            if (update.changed()) {
+                message = "Status dəyişdi: " + fromCode + " → " + after.getCode();
+            }
+        }
+        history.record(after, AbbBnplStatusEvent.MANUAL_REFRESH, AbbBnplStatusEvent.MANUAL_REFRESH, adminId,
+                fromCode, after.getCode(), fromPaymentStatus, after.getStatus(), null, message);
+    }
 
     private void checkMaintenance() {
         if (properties.isMaintenanceMode()) {

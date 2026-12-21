@@ -53,6 +53,7 @@ public class GlobalExceptionHandler {
                 .path(request.getDescription(false).replace("uri=", ""))
                 .timestamp(OffsetDateTime.now())
                 .details(details)
+                .retryAfterSeconds(exception instanceof BnplPaymentException b ? b.getRetryAfterSeconds() : null)
                 .build();
 
         return ResponseEntity.status(exception.getHttpStatus()).body(ApiResponse.error(apiError));

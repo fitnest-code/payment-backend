@@ -19,6 +19,9 @@ public class BnplPaymentException extends BaseException {
     /** Raw ABB detail (error detail text) — never shown to the user verbatim. */
     private final String bankDetail;
 
+    /** Seconds until the same call is allowed again (rate-limited answers only). */
+    private Integer retryAfterSeconds;
+
     public BnplPaymentException(String message) {
         this("BNPL_PAYMENT_ERROR", message, HttpStatus.BAD_REQUEST, false, null);
     }
@@ -40,6 +43,15 @@ public class BnplPaymentException extends BaseException {
         super(message, errorCode, httpStatus);
         this.retryable = retryable;
         this.bankDetail = bankDetail;
+    }
+
+    /** Admin refresh asked again within the cooldown: HTTP 429 with {@code retryAfterSeconds}. */
+    public static BnplPaymentException refreshCooldown(int retryAfterSeconds) {
+        BnplPaymentException e = new BnplPaymentException("BNPL_REFRESH_COOLDOWN",
+                "Statusu çox tez-tez yeniləmək olmaz. " + retryAfterSeconds + " saniyədən sonra yenidən cəhd edin.",
+                HttpStatus.TOO_MANY_REQUESTS, true, null);
+        e.retryAfterSeconds = retryAfterSeconds;
+        return e;
     }
 
     public static BnplPaymentException duplicate(String bankDetail) {

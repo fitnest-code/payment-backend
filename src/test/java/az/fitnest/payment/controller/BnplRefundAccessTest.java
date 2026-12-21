@@ -54,12 +54,12 @@ class BnplRefundAccessTest {
                                 .contentType("application/json").content("{\"amount\":10}"))
                         .andExpect(status().isUnauthorized());
             }
-            verify(SERVICE, never()).fullReverse("REF");
+            verify(SERVICE, never()).fullReverse(org.mockito.ArgumentMatchers.eq("REF"), org.mockito.ArgumentMatchers.any());
 
             mvc.perform(put("/api/v2/payment/abb/bnpl/REF/reverse")
                             .header("X-User-Id", "1").header("X-Scopes", "ADMIN"))
                     .andExpect(status().isOk());
-            verify(SERVICE).fullReverse("REF");
+            verify(SERVICE).fullReverse("REF", 1L);
         }
     }
 }

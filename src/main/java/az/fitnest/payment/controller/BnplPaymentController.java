@@ -234,9 +234,9 @@ public class BnplPaymentController {
             description = "Yalnız tamamlanmış və heç bir partial reverse edilməmiş sifariş üçün, "
                     + "sorğu tarixindən 30 gün ərzində.")
     @PutMapping({"/payment/abb/bnpl/{id}/reverse", "/api/v2/payment/abb/bnpl/{id}/reverse"})
-    public ResponseEntity<Map<String, Object>> fullReverse(@PathVariable String id) {
+    public ResponseEntity<Map<String, Object>> fullReverse(@PathVariable String id, Authentication authentication) {
         checkMaintenance("/reverse");
-        bnplIntegrationService.fullReverse(id);
+        bnplIntegrationService.fullReverse(id, adminId(authentication));
         BnplStatusResponse status = bnplIntegrationService.getLocalStatus(id);
         return ResponseEntity.ok(Map.of(
                 "status", "OK",
@@ -250,9 +250,10 @@ public class BnplPaymentController {
     @PutMapping({"/payment/abb/bnpl/{id}/partial-reverse", "/api/v2/payment/abb/bnpl/{id}/partial-reverse"})
     public ResponseEntity<Map<String, Object>> partialReverse(
             @PathVariable String id,
-            @Valid @RequestBody BnplPartialReverseRequest body) {
+            @Valid @RequestBody BnplPartialReverseRequest body,
+            Authentication authentication) {
         checkMaintenance("/partial-reverse");
-        bnplIntegrationService.partialReverse(id, body.getAmount());
+        bnplIntegrationService.partialReverse(id, body.getAmount(), adminId(authentication));
         BnplStatusResponse status = bnplIntegrationService.getLocalStatus(id);
         return ResponseEntity.ok(Map.of(
                 "status", "OK",
@@ -261,6 +262,10 @@ public class BnplPaymentController {
                 "paymentStatus", status.getPaymentStatus(),
                 "reversedAmount", status.getReversedAmount(),
                 "reversableAmount", status.getReversableAmount()));
+    }
+
+    private static Long adminId(Authentication authentication) {
+        return authentication != null && authentication.getPrincipal() instanceof Long l ? l : null;
     }
 
     private Long extractUserId(Authentication authentication) {

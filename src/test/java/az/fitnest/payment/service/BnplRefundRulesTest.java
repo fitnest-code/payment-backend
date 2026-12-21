@@ -58,7 +58,8 @@ class BnplRefundRulesTest {
         store = new BnplPaymentStore(payments, events,
                 new ObjectMapper(), outbox, refunds);
         service = new BnplIntegrationService(properties, abb, store, subscriptions, packages, null,
-                new ObjectMapper(), new CoinCheckoutHelper(null), userSubscriptions);
+                new ObjectMapper(), new CoinCheckoutHelper(null), userSubscriptions,
+                mock(az.fitnest.payment.service.bnpl.AbbBnplHistoryRecorder.class));
         payment.setId(1L);
         payment.setUserId(7L);
         payment.setOrderId("2830");

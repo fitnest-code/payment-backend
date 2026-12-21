@@ -26,6 +26,10 @@ public interface PaymentRepository extends JpaRepository<Payment, Long>,
     @Query("SELECT p FROM Payment p WHERE p.providerOrderId = :providerOrderId")
     Optional<Payment> findByProviderOrderIdForUpdate(@Param("providerOrderId") String providerOrderId);
 
+    /** Orders per provider status code (ABB BNPL admin counts): one GROUP BY. */
+    @Query("SELECT p.code, COUNT(p) FROM Payment p WHERE p.provider = :provider GROUP BY p.code")
+    List<Object[]> countByCode(@Param("provider") String provider);
+
     List<Payment> findByTransactionIdIn(java.util.Collection<String> transactionIds);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
