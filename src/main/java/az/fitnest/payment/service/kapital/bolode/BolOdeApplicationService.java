@@ -38,6 +38,7 @@ import java.time.LocalDate;
 import java.time.Period;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
@@ -321,7 +322,9 @@ public class BolOdeApplicationService {
         };
         PageRequest pageable = PageRequest.of(Math.max(0, page), Math.min(Math.max(1, size), 100),
                 Sort.by(Sort.Direction.DESC, "createdAt"));
-        return applicationRepository.findAll(spec, pageable).map(this::toAdminListItem);
+        Page<BolOdeApplication> result = applicationRepository.findAll(spec, pageable);
+        Map<Long, String> names = customerNames(result.getContent().stream().map(BolOdeApplication::getUserId).toList());
+        return result.map(app -> toAdminListItem(app, names.get(app.getUserId())));
     }
 
     @Transactional(readOnly = true)
@@ -793,7 +796,26 @@ public class BolOdeApplicationService {
                 .build();
     }
 
-    private BolOdeAdminListItem toAdminListItem(BolOdeApplication app) {
+    /** One user-backend call per page; a failure only leaves the names out. */
+    private Map<Long, String> customerNames(List<Long> ids) {
+        List<Long> unique = ids.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        if (unique.isEmpty()) {
+            return Map.of();
+        }
+        try {
+            Map<Long, String> names = new java.util.HashMap<>();
+            for (var u : userClient.getUsersByIds(unique)) {
+                String full = (u.getFirstName() + " " + u.getLastName()).trim();
+                if (!full.isEmpty()) names.put(u.getUserId(), full);
+            }
+            return names;
+        } catch (Exception e) {
+            log.warn("[BOL_ODE] customer name lookup failed for {} ids: {}", unique.size(), e.getMessage());
+            return Map.of();
+        }
+    }
+
+    private BolOdeAdminListItem toAdminListItem(BolOdeApplication app, String customerName) {
         return new BolOdeAdminListItem(
                 app.getId(),
                 app.getDisplayId(),
@@ -807,7 +829,8 @@ public class BolOdeApplicationService {
                 app.getAssignedAdminUserId(),
                 waitRemainingSeconds(app),
                 app.getCreatedAt(),
-                app.getUpdatedAt());
+                app.getUpdatedAt(),
+                customerName);
     }
 
     private BolOdeAdminDetail toAdminDetail(BolOdeApplication app) {

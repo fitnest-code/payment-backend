@@ -90,6 +90,35 @@ class BolOdeApplicationServiceTest {
                 .thenReturn(Optional.empty());
     }
 
+    // ------------------------------------------------------------------ admin list
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void adminListAddsCustomerNamesWithOneLookup() {
+        when(applicationRepository.findAll(any(org.springframework.data.jpa.domain.Specification.class), any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(java.util.List.of(app(BolOdeApplicationStatus.NEW), app(BolOdeApplicationStatus.NEW))));
+        when(userClient.getUsersByIds(java.util.List.of(USER))).thenReturn(java.util.List.of(
+                az.fitnest.user.grpc.UserResponse.newBuilder().setUserId(USER).setFirstName("Emil").setLastName("Rahimov").build()));
+
+        var page = service.adminList(null, null, null, null, 0, 20);
+
+        assertEquals("Emil Rahimov", page.getContent().get(0).customerName());
+        verify(userClient, times(1)).getUsersByIds(any());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void adminListStillLoadsWhenUserBackendIsDown() {
+        when(applicationRepository.findAll(any(org.springframework.data.jpa.domain.Specification.class), any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(java.util.List.of(app(BolOdeApplicationStatus.NEW))));
+        when(userClient.getUsersByIds(any())).thenThrow(new RuntimeException("unavailable"));
+
+        var page = service.adminList(null, null, null, null, 0, 20);
+
+        assertNull(page.getContent().get(0).customerName());
+        assertEquals("BÖ-1001", page.getContent().get(0).displayId());
+    }
+
     // ------------------------------------------------------------------ init
 
     @Test

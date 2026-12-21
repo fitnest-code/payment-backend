@@ -17,5 +17,7 @@ public record BolOdeAdminListItem(
         Long assignedAdminUserId,
         long waitRemainingSeconds,
         Instant createdAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        /** First and last name from user-backend; null when unknown or the lookup failed. */
+        String customerName) {
 }
