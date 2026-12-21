@@ -36,10 +36,12 @@ public final class AbbBnplAdminSpecifications {
         return Specification.allOf(parts);
     }
 
-    /**
-     * Reference / ABB order id (contains), customer (owner ids) and phone. The stored phone is masked
-     * ("+994***578"), so a phone-like query (9+ digits or starting with "+") can only match its last 3 digits.
-     */
+    /** At least 5 digits and nothing but phone punctuation. */
+    public static boolean looksLikePhone(String text) {
+        return text != null && text.matches("[+\\d\\s()-]+") && text.replaceAll("\\D", "").length() >= 5;
+    }
+
+    /** Reference / ABB order id (contains) and customer (owner ids: matched by name or by mobile). */
     static Specification<Payment> search(String text, List<Long> ownerIds) {
         return (r, q, cb) -> {
             String like = "%" + SearchFold.escapeLike(text.toLowerCase(Locale.ROOT)) + "%";
@@ -47,11 +49,6 @@ public final class AbbBnplAdminSpecifications {
             or.add(cb.like(cb.lower(r.get("transactionId")), like, ESC));
             or.add(cb.like(cb.lower(r.get("orderId")), like, ESC));
             if (ownerIds != null && !ownerIds.isEmpty()) or.add(r.get("userId").in(ownerIds));
-            String digits = text.replaceAll("\\D", "");
-            if (text.matches("[+\\d\\s()-]+") && (digits.length() >= 9 || (text.startsWith("+") && digits.length() >= 3))) {
-                String last3 = digits.substring(digits.length() - 3);
-                or.add(cb.like(r.get("bankResponse"), "%\"phone\":\"%" + last3 + "\"%", ESC));
-            }
             return cb.or(or.toArray(new Predicate[0]));
         };
     }

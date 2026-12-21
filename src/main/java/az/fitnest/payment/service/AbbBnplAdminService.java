@@ -72,7 +72,12 @@ public class AbbBnplAdminService {
     public Page<AbbBnplAdminListItem> list(String query, List<String> statuses, String dateFrom, String dateTo,
                                            int page, int size) {
         String q = SearchFold.normalize(query);
-        List<Long> ownerIds = q == null ? List.of() : userGrpcClient.searchUserIdsByName(q, 500);
+        List<Long> ownerIds = new ArrayList<>();
+        if (q != null) {
+            ownerIds.addAll(userGrpcClient.searchUserIdsByName(q, 500));
+            // A phone (any format: +994 50…, 050…, 50…) matches the customer's full mobile in identity.
+            if (AbbBnplAdminSpecifications.looksLikePhone(q)) ownerIds.addAll(userGrpcClient.searchUserIdsByMobile(q));
+        }
         var spec = AbbBnplAdminSpecifications.of(q, statuses, dateFrom, dateTo, ownerIds);
         PageRequest pageable = PageRequest.of(Math.max(0, page), Math.min(Math.max(1, size), 100),
                 Sort.by(Sort.Direction.DESC, "createdDate").and(Sort.by(Sort.Direction.DESC, "id")));
@@ -187,7 +192,8 @@ public class AbbBnplAdminService {
                 mobile != null ? mobile : storedPhone(p),
                 paymentStore.readPartialReverseCount(p),
                 reversed,
-                total.subtract(reversed).max(BigDecimal.ZERO),
+                // Only a completed (paid) order can still be refunded.
+                status == BnplOrderStatus.COMPLETED ? total.subtract(reversed).max(BigDecimal.ZERO) : BigDecimal.ZERO,
                 p.getCode(),
                 p.getStatus(),
                 status != null ? status.toUserMessageAz() : p.getMessage(),

@@ -33,6 +33,7 @@ import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -95,6 +96,38 @@ class AbbBnplAdminServiceTest {
         verify(payments).findAll(any(Specification.class), pageable.capture());
         assertEquals(100, pageable.getValue().getPageSize());
         assertEquals("createdDate: DESC", pageable.getValue().getSort().getOrderFor("createdDate").toString());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void phoneSearchMatchesCustomersByTheirFullMobile() {
+        when(users.searchUserIdsByMobile("050 253 65 26")).thenReturn(List.of(42L));
+        when(payments.findAll(any(Specification.class), any(Pageable.class))).thenReturn(new PageImpl<>(List.of()));
+
+        service.list("050 253 65 26", null, null, null, 0, 20);
+
+        verify(users).searchUserIdsByMobile("050 253 65 26");
+        ArgumentCaptor<Specification<Payment>> spec = ArgumentCaptor.forClass(Specification.class);
+        verify(payments).findAll(spec.capture(), any(Pageable.class));
+        Root<Payment> root = mock(Root.class, Answers.RETURNS_DEEP_STUBS);
+        spec.getValue().toPredicate(root, mock(CriteriaQuery.class), mock(CriteriaBuilder.class, Answers.RETURNS_DEEP_STUBS));
+        verify(root.get("userId")).in(List.of(42L));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void nameSearchDoesNotAskIdentityForMobiles() {
+        when(payments.findAll(any(Specification.class), any(Pageable.class))).thenReturn(new PageImpl<>(List.of()));
+        service.list("ali", null, null, null, 0, 20);
+        verify(users, never()).searchUserIdsByMobile(any());
+    }
+
+    @Test
+    void looksLikePhone() {
+        assertTrue(az.fitnest.payment.repository.AbbBnplAdminSpecifications.looksLikePhone("+994 50 253 65 26"));
+        assertTrue(az.fitnest.payment.repository.AbbBnplAdminSpecifications.looksLikePhone("0502536526"));
+        assertFalse(az.fitnest.payment.repository.AbbBnplAdminSpecifications.looksLikePhone("3525"));
+        assertFalse(az.fitnest.payment.repository.AbbBnplAdminSpecifications.looksLikePhone("FITNEST-BNPL-17978"));
     }
 
     @Test

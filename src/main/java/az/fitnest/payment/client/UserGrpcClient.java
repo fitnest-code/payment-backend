@@ -2,6 +2,7 @@ package az.fitnest.payment.client;
 
 import az.fitnest.user.grpc.GetUserByIdRequest;
 import az.fitnest.user.grpc.GetUsersByIdsRequest;
+import az.fitnest.user.grpc.SearchUserIdsByMobileRequest;
 import az.fitnest.user.grpc.SearchUserIdsByNameRequest;
 import az.fitnest.user.grpc.UserResponse;
 import az.fitnest.user.grpc.UserServiceGrpc;
@@ -16,6 +17,10 @@ public class UserGrpcClient {
 
     @GrpcClient("user-backend")
     private UserServiceGrpc.UserServiceBlockingStub stub;
+
+    /** Mobile numbers live in identity-backend, which serves the same UserService contract. */
+    @GrpcClient("identity-backend")
+    private UserServiceGrpc.UserServiceBlockingStub identityStub;
 
     public String getUserLanguage(Long userId) {
         if (userId == null) {
@@ -58,6 +63,17 @@ public class UserGrpcClient {
     }
 
     /** Ids of users whose name matches; empty on any failure (owner search is best-effort). */
+    /** User ids whose mobile contains the digits of {@code query}; empty when identity is unreachable. */
+    public java.util.List<Long> searchUserIdsByMobile(String query) {
+        try {
+            return identityStub.searchUserIdsByMobile(SearchUserIdsByMobileRequest.newBuilder()
+                    .setQuery(query).build()).getUserIdsList();
+        } catch (Exception e) {
+            log.warn("[gRPC] Owner mobile search failed, searching without it: {}", e.getMessage());
+            return java.util.List.of();
+        }
+    }
+
     public java.util.List<Long> searchUserIdsByName(String query, int limit) {
         try {
             return stub.searchUserIdsByName(SearchUserIdsByNameRequest.newBuilder()

@@ -22,6 +22,8 @@ service UserService {
   rpc ConfirmMobileChange(ConfirmMobileChangeRequest) returns (UserResponse);
   rpc GetUsersByIds(GetUsersByIdsRequest) returns (GetUsersByIdsResponse);
   rpc SearchUserIdsByName(SearchUserIdsByNameRequest) returns (SearchUserIdsByNameResponse);
+  // Served by identity-backend (mobile numbers live there).
+  rpc SearchUserIdsByMobile(SearchUserIdsByMobileRequest) returns (SearchUserIdsByMobileResponse);
 }
 
 message GetUsersByIdsRequest {
@@ -124,5 +126,13 @@ message SearchUserIdsByNameRequest {
 }
 
 message SearchUserIdsByNameResponse {
+  repeated int64 user_ids = 1;
+}
+
+message SearchUserIdsByMobileRequest {
+  string query = 1;
+}
+
+message SearchUserIdsByMobileResponse {
   repeated int64 user_ids = 1;
 }

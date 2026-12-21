@@ -336,6 +336,9 @@ grpc:
     user-backend:
       address: ${USER_BACKEND_GRPC_ADDRESS:dns:///user-backend:9090}
       negotiation-type: plaintext
+    identity-backend:
+      address: ${IDENTITY_BACKEND_GRPC_ADDRESS:dns:///identity-backend:9090}
+      negotiation-type: plaintext
 
 logging:
   level:
