@@ -32,7 +32,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** SCRUM-314 section 6: an unauthenticated COMPLETED callback is confirmed with ABB; plus the admin refresh. */
+/** SCRUM-314 section 6: an unauthenticated callback is confirmed with ABB before anything changes; plus the admin refresh. */
 class BnplCallbackVerificationTest {
 
     private final PaymentRepository payments = mock(PaymentRepository.class);
@@ -119,6 +119,38 @@ class BnplCallbackVerificationTest {
         verify(subscriptions).assignFromPaymentDescription(payment, false);
         assertEquals("APPLIED:COMPLETED", savedEvent().getProcessingResult());
         verify(history).statusChanged(eq(AbbBnplStatusEvent.CALLBACK), eq("INIT"), eq("PENDING_USER_ACTION"), eq(payment));
+    }
+
+    @Test
+    void unsignedReversedOfACompletedOrderIsIgnoredWhenAbbStillSaysCompleted() {
+        // Forged: would cancel the subscription and book a refund.
+        payment.setCode("COMPLETED");
+        payment.setStatus("SUCCESS");
+        when(abb.getOrder(2830L)).thenReturn(detail("COMPLETED"));
+        BnplCallbackPayload forged = completed();
+        forged.setStatus("REVERSED");
+
+        service.processCallback(forged, null, null);
+
+        assertEquals("COMPLETED", payment.getCode());
+        verify(subscriptions, never()).onPaymentReversed(any());
+        assertEquals("UNVERIFIED:COMPLETED", savedEvent().getProcessingResult());
+    }
+
+    @Test
+    void unsignedPartialReversalFieldsAreNeverApplied() {
+        payment.setCode("COMPLETED");
+        payment.setStatus("SUCCESS");
+        BnplCallbackPayload forged = completed();
+        forged.setPartialReverseCount(1);
+        forged.setPartialReverseAmount(99999d);
+
+        service.processCallback(forged, null, null);
+
+        // Same status as stored: no ABB call, nothing booked.
+        verify(abb, never()).getOrder(org.mockito.ArgumentMatchers.anyLong());
+        assertEquals("{}", payment.getBankResponse());
+        assertEquals("NOOP:COMPLETED", savedEvent().getProcessingResult().replace("APPLIED:", ""));
     }
 
     @Test

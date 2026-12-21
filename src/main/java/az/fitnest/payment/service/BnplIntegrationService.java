@@ -363,10 +363,13 @@ public class BnplIntegrationService {
             return "UNKNOWN_STATUS";
         }
 
-        // Only a callback that would newly complete the order needs ABB's word for it.
-        if (next == BnplOrderStatus.COMPLETED && !authenticated && properties.isCallbackVerifyUnsigned()
-                && BnplOrderStatus.from(payment.getCode()) != BnplOrderStatus.COMPLETED) {
-            return confirmUnsignedCompletion(payment, payload);
+        // An unsigned callback is only a hint: none of its fields are applied (status, partial
+        // reversal), ABB's own answer is. A repeat of the current status needs no ABB call.
+        if (!authenticated && properties.isCallbackVerifyUnsigned()) {
+            if (BnplOrderStatus.from(payment.getCode()) == next) {
+                return "NOOP:" + next;
+            }
+            return confirmUnsigned(payment, payload, next);
         }
 
         String fromCode = payment.getCode();
@@ -406,33 +409,33 @@ public class BnplIntegrationService {
 
     /**
      * The callback could not be authenticated (prod runs without a required signature), so it is
-     * not trusted to complete an order: ABB is asked and its answer is applied instead.
-     * If ABB cannot be reached nothing is completed; the event stays open for the next retry.
+     * not trusted to change the order: ABB is asked and its answer is applied instead.
+     * If ABB cannot be reached nothing changes; the event stays open for the next retry.
      */
-    private String confirmUnsignedCompletion(Payment payment, BnplCallbackPayload payload) {
+    private String confirmUnsigned(Payment payment, BnplCallbackPayload payload, BnplOrderStatus claimed) {
         // Only the ABB id we stored ourselves is asked about: an unsigned callback could name
         // another customer's completed order next to this reference.
         if (payment.getOrderId() == null) {
-            log.warn("[BNPL][Callback] Unsigned COMPLETED for reference={} without a stored ABB order id, left for retry",
-                    payment.getTransactionId());
+            log.warn("[BNPL][Callback] Unsigned {} for reference={} without a stored ABB order id, left for retry",
+                    claimed, payment.getTransactionId());
             return UNVERIFIED_BANK_UNAVAILABLE;
         }
         BnplAbbOrderDetail detail;
         try {
             detail = restClient.getOrder(abbOrderIdOf(payment));
         } catch (Exception e) {
-            log.warn("[BNPL][Callback] Unsigned COMPLETED not confirmed, ABB unreachable orderId={}: {}",
-                    payload.getOrderId(), e.getMessage());
+            log.warn("[BNPL][Callback] Unsigned {} not confirmed, ABB unreachable orderId={}: {}",
+                    claimed, payload.getOrderId(), e.getMessage());
             return UNVERIFIED_BANK_UNAVAILABLE;
         }
         BnplOrderStatus remote = BnplOrderStatus.from(detail.getStatus());
         if (remote != null) {
             applyRemote(payment, remote, writeSafe(detail), AbbBnplStatusEvent.CALLBACK);
         }
-        if (remote != BnplOrderStatus.COMPLETED) {
-            log.warn("[BNPL][Callback] Unsigned COMPLETED rejected, ABB says {} orderId={}", remote, payload.getOrderId());
+        if (remote != claimed) {
+            log.warn("[BNPL][Callback] Unsigned {} rejected, ABB says {} orderId={}", claimed, remote, payload.getOrderId());
         }
-        return remote == BnplOrderStatus.COMPLETED ? remote.name() : "UNVERIFIED:" + remote;
+        return remote == claimed ? remote.name() : "UNVERIFIED:" + remote;
     }
 
     /**

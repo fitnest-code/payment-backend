@@ -22,7 +22,7 @@ public class UserGrpcClient {
     @GrpcClient("identity-backend")
     private UserServiceGrpc.UserServiceBlockingStub identityStub;
 
-    /** Admin lists wait at most this long for user-backend / identity, so one slow hop cannot pin request threads. */
+    /** Every call waits at most this long for user-backend / identity, so one slow hop cannot pin request threads. */
     private static final long DEADLINE_MS = 2_000;
 
     private UserServiceGrpc.UserServiceBlockingStub users() {
@@ -38,7 +38,7 @@ public class UserGrpcClient {
             GetUserByIdRequest request = GetUserByIdRequest.newBuilder()
                     .setUserId(userId)
                     .build();
-            UserResponse response = stub.getUserById(request);
+            UserResponse response = users().getUserById(request);
             String language = response.getLanguage();
             log.info("[gRPC] Found language '{}' for userId: {}", language, userId);
             return (language == null || language.isBlank()) ? "az" : language.toLowerCase();
@@ -57,7 +57,7 @@ public class UserGrpcClient {
             GetUserByIdRequest request = GetUserByIdRequest.newBuilder()
                     .setUserId(userId)
                     .build();
-            return stub.getUserById(request);
+            return users().getUserById(request);
         } catch (Exception e) {
             log.error("[gRPC] Error fetching user details for userId: {}. Error: {}", userId, e.getMessage());
             return null;

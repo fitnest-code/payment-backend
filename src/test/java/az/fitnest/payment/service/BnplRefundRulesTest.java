@@ -89,9 +89,14 @@ class BnplRefundRulesTest {
         payload.setStatus("COMPLETED");
         payload.setPartialReverseCount(1);
         payload.setPartialReverseAmount(100d);
+        // Partial-reversal fields are trusted from an authenticated callback only.
+        properties.setCallbackUsername("abb");
+        properties.setCallbackPassword("secret");
+        var headers = new BnplIntegrationService.CallbackHeaders(null, null, null,
+                "Basic " + java.util.Base64.getEncoder().encodeToString("abb:secret".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
 
-        service.processCallback(payload, null, null);
-        service.processCallback(payload, null, null);
+        service.processCallback(payload, headers, null);
+        service.processCallback(payload, headers, null);
 
         assertEquals(0, store.readReversedAmount(payment).compareTo(BigDecimal.valueOf(100)));
         assertEquals("SUCCESS", payment.getStatus());

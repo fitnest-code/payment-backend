@@ -137,6 +137,7 @@ public class AbbBnplAdminService {
             throw new BnplPaymentException("BNPL_INVALID_STATUS", "ABB sifariş ID-si yoxdur");
         }
         acquireCooldown(payment.getTransactionId());
+        // The cooldown also stands after a failed ABB call, so a down ABB is not hammered.
         integrationService.adminRefresh(payment, adminId);
         return toDetail(require(payment.getTransactionId()));
     }

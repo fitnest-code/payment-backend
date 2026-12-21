@@ -292,7 +292,7 @@ public class BolOdeApplicationService {
         return new BolOdeAdminCounts(byStatus.values().stream().mapToLong(Long::longValue).sum(), byStatus);
     }
 
-    @Transactional(readOnly = true)
+    // No transaction: the page query runs in its own, so no DB connection is held during the name lookup.
     public Page<BolOdeAdminListItem> adminList(BolOdeApplicationStatus status,
                                                String query,
                                                Long userId,
