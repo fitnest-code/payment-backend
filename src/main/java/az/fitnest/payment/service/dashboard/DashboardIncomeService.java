@@ -172,7 +172,9 @@ public class DashboardIncomeService {
                 payment.getCoinsUsed() == null ? 0 : payment.getCoinsUsed().doubleValue(),
                 plan.campaignId() != null,
                 // shortcut: the bank's transfer date is stored nowhere yet, so every instalment payment waits for it.
-                payment.getProvider() != null && PaymentRefundRecorder.BNPL_PROVIDERS.contains(payment.getProvider()));
+                payment.getProvider() != null && PaymentRefundRecorder.BNPL_PROVIDERS.contains(payment.getProvider()),
+                plan.campaignId(),
+                payment.getType());
     }
 
     /** The day a refund counts on: the bank's confirmation, or its start until then. */

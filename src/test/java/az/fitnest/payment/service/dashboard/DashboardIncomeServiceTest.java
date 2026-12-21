@@ -106,6 +106,21 @@ class DashboardIncomeServiceTest {
         assertNull(res.incomeDeltaPct());
     }
 
+    @Test
+    void aRecordCarriesItsCampaignAndPaymentType() {
+        Payment campaign = payment(1, "EPOINT", "2026-11-15T08:00", 70.0, "Gold,packageId:3,optionId:9,campaignId:945f75e5");
+        campaign.setType("GOOGLE_PAY");
+        when(paymentRepository.findTaken(any(), any())).thenReturn(List.of(campaign,
+                payment(2, "EPOINT", "2026-11-15T09:00", 50.0, "packageId:1,optionId:1")));
+
+        var records = service.payments(FROM, TO, Set.of());
+
+        assertEquals("945f75e5", records.get(0).campaignId());
+        assertTrue(records.get(0).campaign());
+        assertEquals("GOOGLE_PAY", records.get(0).paymentType());
+        assertNull(records.get(1).campaignId());
+    }
+
     private DashboardIncomeSummaryResponse summary() {
         return service.getIncomeSummary(FROM, TO, Set.of(TEAM_MEMBER));
     }
