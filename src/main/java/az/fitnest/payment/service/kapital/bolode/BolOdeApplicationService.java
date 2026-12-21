@@ -75,6 +75,7 @@ public class BolOdeApplicationService {
     private final CoinNotificationPublisher notifier;
     private final az.fitnest.payment.client.UserGrpcClient userClient;
     private final PiiCipher piiCipher;
+    private final az.fitnest.payment.service.UserDisplayNameResolver nameResolver;
 
     // ------------------------------------------------------------------ user
 
@@ -323,7 +324,8 @@ public class BolOdeApplicationService {
         PageRequest pageable = PageRequest.of(Math.max(0, page), Math.min(Math.max(1, size), 100),
                 Sort.by(Sort.Direction.DESC, "createdAt"));
         Page<BolOdeApplication> result = applicationRepository.findAll(spec, pageable);
-        Map<Long, String> names = customerNames(result.getContent().stream().map(BolOdeApplication::getUserId).toList());
+        // One batched user-backend call per page; a failure only leaves the names out.
+        Map<Long, String> names = nameResolver.buildNameCache(result.getContent().stream().map(BolOdeApplication::getUserId).toList());
         return result.map(app -> toAdminListItem(app, names.get(app.getUserId())));
     }
 
@@ -794,25 +796,6 @@ public class BolOdeApplicationService {
                 .createdAt(app.getCreatedAt())
                 .updatedAt(app.getUpdatedAt())
                 .build();
-    }
-
-    /** One user-backend call per page; a failure only leaves the names out. */
-    private Map<Long, String> customerNames(List<Long> ids) {
-        List<Long> unique = ids.stream().filter(java.util.Objects::nonNull).distinct().toList();
-        if (unique.isEmpty()) {
-            return Map.of();
-        }
-        try {
-            Map<Long, String> names = new java.util.HashMap<>();
-            for (var u : userClient.getUsersByIds(unique)) {
-                String full = (u.getFirstName() + " " + u.getLastName()).trim();
-                if (!full.isEmpty()) names.put(u.getUserId(), full);
-            }
-            return names;
-        } catch (Exception e) {
-            log.warn("[BOL_ODE] customer name lookup failed for {} ids: {}", unique.size(), e.getMessage());
-            return Map.of();
-        }
     }
 
     private BolOdeAdminListItem toAdminListItem(BolOdeApplication app, String customerName) {

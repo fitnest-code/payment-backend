@@ -58,6 +58,8 @@ class BolOdeApplicationServiceTest {
     private az.fitnest.payment.client.UserGrpcClient userClient;
     @Mock
     private az.fitnest.payment.security.pii.PiiCipher piiCipher;
+    @Mock
+    private az.fitnest.payment.service.UserDisplayNameResolver nameResolver;
 
     @InjectMocks
     private BolOdeApplicationService service;
@@ -94,24 +96,25 @@ class BolOdeApplicationServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void adminListAddsCustomerNamesWithOneLookup() {
+    void adminListAddsCustomerNamesWithOneBatchedLookup() {
         when(applicationRepository.findAll(any(org.springframework.data.jpa.domain.Specification.class), any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(new org.springframework.data.domain.PageImpl<>(java.util.List.of(app(BolOdeApplicationStatus.NEW), app(BolOdeApplicationStatus.NEW))));
-        when(userClient.getUsersByIds(java.util.List.of(USER))).thenReturn(java.util.List.of(
-                az.fitnest.user.grpc.UserResponse.newBuilder().setUserId(USER).setFirstName("Emil").setLastName("Rahimov").build()));
+        when(nameResolver.buildNameCache(java.util.List.of(USER, USER))).thenReturn(java.util.Map.of(USER, "Emil Rahimov"));
 
         var page = service.adminList(null, null, null, null, 0, 20);
 
         assertEquals("Emil Rahimov", page.getContent().get(0).customerName());
-        verify(userClient, times(1)).getUsersByIds(any());
+        assertEquals("Emil Rahimov", page.getContent().get(1).customerName());
+        verify(nameResolver, times(1)).buildNameCache(any());
+        verifyNoInteractions(userClient);
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void adminListStillLoadsWhenUserBackendIsDown() {
+    void adminListShowsRowsWithoutNamesWhenNoneResolved() {
         when(applicationRepository.findAll(any(org.springframework.data.jpa.domain.Specification.class), any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(new org.springframework.data.domain.PageImpl<>(java.util.List.of(app(BolOdeApplicationStatus.NEW))));
-        when(userClient.getUsersByIds(any())).thenThrow(new RuntimeException("unavailable"));
+        when(nameResolver.buildNameCache(any())).thenReturn(java.util.Map.of());
 
         var page = service.adminList(null, null, null, null, 0, 20);
 

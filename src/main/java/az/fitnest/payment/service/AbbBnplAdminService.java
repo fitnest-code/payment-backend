@@ -88,21 +88,22 @@ public class AbbBnplAdminService {
         boolean[] catalogDown = {false};
         return result.map(p -> {
             UserResponse user = users.get(p.getUserId());
+            BnplPaymentStore.Meta meta = paymentStore.readMetaOf(p);
             return new AbbBnplAdminListItem(
                     p.getTransactionId(),
                     p.getOrderId(),
                     toInstant(p.getCreatedDate()),
                     p.getUserId(),
                     fullName(user),
-                    displayPhone(user, p),
-                    paymentStore.readPackageName(p),
+                    displayPhone(user, meta.phone()),
+                    meta.packageName(),
                     planDuration(p, durations, catalogDown),
                     money(p.getAmount()),
                     p.getCurrency(),
-                    paymentStore.readTerm(p),
+                    meta.term(),
                     p.getCode(),
                     p.getStatus(),
-                    paymentStore.readPartialReverseCount(p));
+                    meta.partialReverseCount());
         });
     }
 
@@ -149,7 +150,8 @@ public class AbbBnplAdminService {
         UserResponse customer = users.get(p.getUserId());
 
         BigDecimal total = money(p.getAmount());
-        BigDecimal reversed = paymentStore.readReversedAmount(p).setScale(2, RoundingMode.HALF_UP);
+        BnplPaymentStore.Meta meta = paymentStore.readMetaOf(p);
+        BigDecimal reversed = meta.reversedAmount().setScale(2, RoundingMode.HALF_UP);
         BnplOrderStatus status = BnplOrderStatus.from(p.getCode());
 
         AbbBnplStatusEvent last = eventRepository
@@ -179,9 +181,9 @@ public class AbbBnplAdminService {
                 p.getTransactionId(),
                 p.getOrderId(),
                 toInstant(p.getCreatedDate()),
-                paymentStore.readPackageName(p),
+                meta.packageName(),
                 planMonths,
-                paymentStore.readTerm(p),
+                meta.term(),
                 total,
                 p.getCurrency(),
                 p.getCoinsUsed(),
@@ -189,8 +191,8 @@ public class AbbBnplAdminService {
                 null, // shortcut: nothing stores the bank settlement date yet (SCRUM-240), add the field once it does
                 p.getUserId(),
                 fullName(customer),
-                mobile != null ? mobile : storedPhone(p),
-                paymentStore.readPartialReverseCount(p),
+                mobile != null ? mobile : meta.phone(),
+                meta.partialReverseCount(),
                 reversed,
                 // Only a completed (paid) order can still be refunded.
                 status == BnplOrderStatus.COMPLETED ? total.subtract(reversed).max(BigDecimal.ZERO) : BigDecimal.ZERO,
@@ -280,18 +282,14 @@ public class AbbBnplAdminService {
         }
     }
 
-    private String displayPhone(UserResponse user, Payment p) {
+    /** The account mobile masked like the stored one, else the masked number kept with the order. */
+    private static String displayPhone(UserResponse user, String storedPhone) {
         String mobile = user != null ? user.getMobile() : null;
         String digits = mobile == null ? "" : mobile.replaceAll("\\D", "");
         if (digits.length() == 12 && digits.startsWith("994")) {
             return "+994 " + digits.substring(3, 5) + " *** ** " + digits.substring(10);
         }
-        return storedPhone(p);
-    }
-
-    /** The masked number kept with the order, e.g. "+994***578". */
-    private String storedPhone(Payment p) {
-        return paymentStore.readPhone(p);
+        return storedPhone;
     }
 
     private static String fullName(UserResponse u) {

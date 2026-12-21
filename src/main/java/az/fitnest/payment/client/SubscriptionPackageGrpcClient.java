@@ -70,8 +70,9 @@ public class SubscriptionPackageGrpcClient {
             return entry.value;
         }
         try {
-            az.fitnest.order.grpc.GetOptionDetailsResponse response = stub.getOptionDetails(
-                    az.fitnest.order.grpc.GetOptionDetailsRequest.newBuilder()
+            az.fitnest.order.grpc.GetOptionDetailsResponse response = stub
+                    .withDeadlineAfter(2, java.util.concurrent.TimeUnit.SECONDS)
+                    .getOptionDetails(az.fitnest.order.grpc.GetOptionDetailsRequest.newBuilder()
                             .setPackageId(packageId)
                             .setOptionId(optionId)
                             .build());

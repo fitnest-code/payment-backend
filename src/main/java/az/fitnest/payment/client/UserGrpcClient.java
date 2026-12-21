@@ -22,6 +22,13 @@ public class UserGrpcClient {
     @GrpcClient("identity-backend")
     private UserServiceGrpc.UserServiceBlockingStub identityStub;
 
+    /** Admin lists wait at most this long for user-backend / identity, so one slow hop cannot pin request threads. */
+    private static final long DEADLINE_MS = 2_000;
+
+    private UserServiceGrpc.UserServiceBlockingStub users() {
+        return stub.withDeadlineAfter(DEADLINE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
     public String getUserLanguage(Long userId) {
         if (userId == null) {
             return "az";
@@ -59,14 +66,13 @@ public class UserGrpcClient {
 
     /** One batched call (max 500 ids). Throws on failure so callers can fall back, e.g. on UNIMPLEMENTED. */
     public java.util.List<UserResponse> getUsersByIds(java.util.List<Long> userIds) {
-        return stub.getUsersByIds(GetUsersByIdsRequest.newBuilder().addAllUserIds(userIds).build()).getUsersList();
+        return users().getUsersByIds(GetUsersByIdsRequest.newBuilder().addAllUserIds(userIds).build()).getUsersList();
     }
 
-    /** Ids of users whose name matches; empty on any failure (owner search is best-effort). */
     /** User ids whose mobile contains the digits of {@code query}; empty when identity is unreachable. */
     public java.util.List<Long> searchUserIdsByMobile(String query) {
         try {
-            return identityStub.searchUserIdsByMobile(SearchUserIdsByMobileRequest.newBuilder()
+            return identityStub.withDeadlineAfter(DEADLINE_MS, java.util.concurrent.TimeUnit.MILLISECONDS).searchUserIdsByMobile(SearchUserIdsByMobileRequest.newBuilder()
                     .setQuery(query).build()).getUserIdsList();
         } catch (Exception e) {
             log.warn("[gRPC] Owner mobile search failed, searching without it: {}", e.getMessage());
@@ -74,9 +80,10 @@ public class UserGrpcClient {
         }
     }
 
+    /** Ids of users whose name matches; empty on any failure (owner search is best-effort). */
     public java.util.List<Long> searchUserIdsByName(String query, int limit) {
         try {
-            return stub.searchUserIdsByName(SearchUserIdsByNameRequest.newBuilder()
+            return users().searchUserIdsByName(SearchUserIdsByNameRequest.newBuilder()
                     .setQuery(query).setLimit(limit).build()).getUserIdsList();
         } catch (Exception e) {
             log.warn("[gRPC] Owner name search failed, searching without owners: {}", e.getMessage());

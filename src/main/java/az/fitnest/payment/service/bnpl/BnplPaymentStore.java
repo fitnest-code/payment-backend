@@ -353,16 +353,26 @@ public class BnplPaymentStore {
         return PaymentPackageRef.appendToDescription(base, packageId, optionId, campaignId);
     }
 
-    public Integer readPartialReverseCount(Payment payment) {
-        Object value = readMeta(payment.getBankResponse()).get("partialReverseCount");
-        if (value instanceof Number n) {
-            return n.intValue();
-        }
-        return 0;
+    /**
+     * What we keep with an order in bank_response, parsed once.
+     *
+     * @param phone       masked phone (PII is not stored in full)
+     * @param packageName plan name without the " - option 7" part that only the bank needs
+     */
+    public record Meta(String packageName, Integer term, String phone, int partialReverseCount, BigDecimal reversedAmount) {
     }
 
-    public BigDecimal readReversedAmount(Payment payment) {
-        Object value = readMeta(payment.getBankResponse()).get("reversedAmount");
+    public Meta readMetaOf(Payment payment) {
+        Map<String, Object> meta = readMeta(payment.getBankResponse());
+        return new Meta(
+                meta.get("productName") instanceof String name ? name.replaceFirst(" - option \\d+$", "") : null,
+                meta.get("term") instanceof Number n ? n.intValue() : null,
+                meta.get("phone") instanceof String phone ? phone : null,
+                meta.get("partialReverseCount") instanceof Number n ? n.intValue() : 0,
+                toAmount(meta.get("reversedAmount")));
+    }
+
+    private static BigDecimal toAmount(Object value) {
         if (value instanceof Number n) {
             return BigDecimal.valueOf(n.doubleValue());
         }
@@ -376,23 +386,24 @@ public class BnplPaymentStore {
         return BigDecimal.ZERO;
     }
 
+    public Integer readPartialReverseCount(Payment payment) {
+        return readMetaOf(payment).partialReverseCount();
+    }
+
+    public BigDecimal readReversedAmount(Payment payment) {
+        return readMetaOf(payment).reversedAmount();
+    }
+
     public Integer readTerm(Payment payment) {
-        Object value = readMeta(payment.getBankResponse()).get("term");
-        if (value instanceof Number n) {
-            return n.intValue();
-        }
-        return null;
+        return readMetaOf(payment).term();
     }
 
-    /** Masked phone kept with the order (PII is not stored in full). */
     public String readPhone(Payment payment) {
-        return readMeta(payment.getBankResponse()).get("phone") instanceof String phone ? phone : null;
+        return readMetaOf(payment).phone();
     }
 
-    /** The plan name without the " - option 7" part that only the bank needs. */
     public String readPackageName(Payment payment) {
-        return readMeta(payment.getBankResponse()).get("productName") instanceof String name
-                ? name.replaceFirst(" - option \\d+$", "") : null;
+        return readMetaOf(payment).packageName();
     }
 
     @SuppressWarnings("unchecked")
