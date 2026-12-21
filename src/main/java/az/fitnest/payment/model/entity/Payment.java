@@ -59,7 +59,8 @@ public class Payment extends BaseAuditableEntity {
     @Column(name = "message")
     private String message;
 
-    @Column(name = "bank_transaction")
+    // TEXT like the live column: bank payloads exceed 255, and ddl-auto=update must never try to shrink it.
+    @Column(name = "bank_transaction", columnDefinition = "TEXT")
     private String bankTransaction;
 
     @Column(name = "user_id")
