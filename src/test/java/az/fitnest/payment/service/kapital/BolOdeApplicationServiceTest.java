@@ -11,6 +11,7 @@ import az.fitnest.payment.exception.ConflictException;
 import az.fitnest.payment.model.entity.BolOdeApplication;
 import az.fitnest.payment.model.entity.Payment;
 import az.fitnest.payment.model.enums.BolOdeApplicationStatus;
+import az.fitnest.payment.model.enums.BolOdeCancelReason;
 import az.fitnest.payment.repository.BolOdeApplicationEventRepository;
 import az.fitnest.payment.repository.BolOdeApplicationRepository;
 import az.fitnest.payment.repository.PaymentRepository;
@@ -196,7 +197,7 @@ class BolOdeApplicationServiceTest {
             when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
             when(applicationRepository.save(a)).thenReturn(a);
 
-            service.cancel(USER, 11L, "fikrimi dəyişdim");
+            service.cancel(USER, 11L, null, "fikrimi dəyişdim");
 
             assertEquals(BolOdeApplicationStatus.CANCELLED, a.getStatus(), "from " + s);
         }
@@ -207,7 +208,7 @@ class BolOdeApplicationServiceTest {
         for (BolOdeApplicationStatus s : new BolOdeApplicationStatus[]{
                 BolOdeApplicationStatus.APPROVED, BolOdeApplicationStatus.DECLINED, BolOdeApplicationStatus.CANCELLED}) {
             when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(app(s)));
-            assertThrows(ConflictException.class, () -> service.cancel(USER, 11L, "fikrimi dəyişdim"), "from " + s);
+            assertThrows(ConflictException.class, () -> service.cancel(USER, 11L, null, "fikrimi dəyişdim"), "from " + s);
         }
         verify(applicationRepository, never()).save(any());
     }
@@ -217,14 +218,14 @@ class BolOdeApplicationServiceTest {
         when(applicationRepository.findByIdForUpdate(11L))
                 .thenReturn(Optional.of(app(BolOdeApplicationStatus.NEW)));
         assertThrows(az.fitnest.payment.exception.ForbiddenException.class,
-                () -> service.cancel(999L, 11L, "səbəb"));
+                () -> service.cancel(999L, 11L, null, "səbəb"));
         verify(applicationRepository, never()).save(any());
     }
 
     @Test
     void cancelNeedsAReasonOfAtMostHundredCharacters() {
         for (String bad : new String[]{"", "  \n ", "ə".repeat(101)}) {
-            assertThrows(BadRequestException.class, () -> service.cancel(USER, 11L, bad));
+            assertThrows(BadRequestException.class, () -> service.cancel(USER, 11L, null, bad));
         }
         verify(applicationRepository, never()).save(any());
 
@@ -233,7 +234,7 @@ class BolOdeApplicationServiceTest {
             BolOdeApplication a = app(BolOdeApplicationStatus.NEW);
             when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
             when(applicationRepository.save(a)).thenReturn(a);
-            assertEquals(ok, service.cancel(USER, 11L, ok).getDeclineReason());
+            assertEquals(ok, service.cancel(USER, 11L, null, ok).getDeclineReason());
         }
     }
 
@@ -244,7 +245,7 @@ class BolOdeApplicationServiceTest {
         when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
         when(applicationRepository.save(a)).thenReturn(a);
 
-        assertEquals("artıq ehtiyac yoxdur", service.cancel(USER, 11L, "  artıq ehtiyac yoxdur ").getDeclineReason());
+        assertEquals("artıq ehtiyac yoxdur", service.cancel(USER, 11L, null, "  artıq ehtiyac yoxdur ").getDeclineReason());
 
         verify(eventRepository).save(argThat(e -> "CUSTOMER_CANCEL".equals(e.getActionType())
                 && "USER".equals(e.getActorType()) && "artıq ehtiyac yoxdur".equals(e.getReason())
@@ -255,13 +256,40 @@ class BolOdeApplicationServiceTest {
     }
 
     @Test
+    void readyCancelReasonNeedsNoTextAndIsAuditedWithItsCode() {
+        BolOdeApplication a = app(BolOdeApplicationStatus.NEW);
+        when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
+        when(applicationRepository.save(a)).thenReturn(a);
+
+        assertEquals("Fikrimi dəyişdim",
+                service.cancel(USER, 11L, BolOdeCancelReason.CHANGED_MIND, "başqa mətn").getDeclineReason());
+
+        verify(eventRepository).save(argThat(e -> "CHANGED_MIND".equals(e.getReasonCode())
+                && "Fikrimi dəyişdim".equals(e.getReason())));
+    }
+
+    @Test
+    void otherCancelReasonNeedsTheCustomersOwnText() {
+        for (String bad : new String[]{null, "", "  ", "ə".repeat(101)}) {
+            assertThrows(BadRequestException.class, () -> service.cancel(USER, 11L, BolOdeCancelReason.OTHER, bad));
+        }
+        BolOdeApplication a = app(BolOdeApplicationStatus.NEW);
+        when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
+        when(applicationRepository.save(a)).thenReturn(a);
+
+        assertEquals("köçürəm", service.cancel(USER, 11L, BolOdeCancelReason.OTHER, " köçürəm ").getDeclineReason());
+
+        verify(eventRepository).save(argThat(e -> "OTHER".equals(e.getReasonCode()) && "köçürəm".equals(e.getReason())));
+    }
+
+    @Test
     void cancelSucceedsWhenAdminsCannotBeNotified() {
         BolOdeApplication a = app(BolOdeApplicationStatus.NEW);
         when(applicationRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(a));
         when(applicationRepository.save(a)).thenReturn(a);
         doThrow(new IllegalStateException("kafka")).when(notifier).sendAdminPush(any(), any(), any());
 
-        assertEquals("CANCELLED", service.cancel(USER, 11L, "səbəb").getStatus());
+        assertEquals("CANCELLED", service.cancel(USER, 11L, null, "səbəb").getStatus());
     }
 
     // ----------------------------------------------------------- admin patch
@@ -458,7 +486,7 @@ class BolOdeApplicationServiceTest {
             req.setDeclineReason("səbəb");
             assertThrows(ConflictException.class, () -> service.adminUpdate(11L, 1L, req), forbidden.name());
         }
-        assertThrows(ConflictException.class, () -> service.cancel(USER, 11L, "fikrimi dəyişdim"));
+        assertThrows(ConflictException.class, () -> service.cancel(USER, 11L, null, "fikrimi dəyişdim"));
         verify(applicationRepository, never()).save(any());
     }
 

@@ -17,5 +17,7 @@ public class BolOdeHistoryItem {
     private String declineReason;
     private String actionType;
     private String reason;
+    /** Customer cancel only; null when the app sent none. */
+    private String reasonCode;
     private Instant createdAt;
 }

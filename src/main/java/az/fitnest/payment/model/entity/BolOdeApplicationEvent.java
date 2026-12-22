@@ -55,6 +55,10 @@ public class BolOdeApplicationEvent extends BaseEntity {
     @Column(name = "reason", columnDefinition = "TEXT")
     private String reason;
 
+    /** BolOdeCancelReason name on CUSTOMER_CANCEL; null when the app sent none. */
+    @Column(name = "reason_code", length = 32)
+    private String reasonCode;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 

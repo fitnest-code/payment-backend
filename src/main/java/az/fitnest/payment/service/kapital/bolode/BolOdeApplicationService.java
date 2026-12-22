@@ -13,6 +13,7 @@ import az.fitnest.payment.model.entity.BolOdeApplication;
 import az.fitnest.payment.model.entity.BolOdeApplicationEvent;
 import az.fitnest.payment.model.entity.Payment;
 import az.fitnest.payment.model.enums.BolOdeApplicationStatus;
+import az.fitnest.payment.model.enums.BolOdeCancelReason;
 import az.fitnest.payment.repository.BolOdeApplicationEventRepository;
 import az.fitnest.payment.repository.BolOdeApplicationRepository;
 import az.fitnest.payment.repository.PaymentRepository;
@@ -241,9 +242,9 @@ public class BolOdeApplicationService {
     }
 
     @Transactional
-    public BolOdeApplicationResponse cancel(Long userId, Long id, String rawReason) {
+    public BolOdeApplicationResponse cancel(Long userId, Long id, BolOdeCancelReason reasonCode, String rawReason) {
         requireUser(userId);
-        String reason = normalizeCancelReason(rawReason);
+        String reason = resolveCancelReason(reasonCode, rawReason);
         BolOdeApplication app = applicationRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Böl ödə müraciəti tapılmadı"));
         if (!userId.equals(app.getUserId())) {
@@ -264,7 +265,8 @@ public class BolOdeApplicationService {
         BolOdeApplication saved = applicationRepository.save(app);
         syncPayment(saved);
         recordEvent(saved.getId(), BolOdeApplicationEvent.ACTOR_USER, userId,
-                from, BolOdeApplicationStatus.CANCELLED, "Müştəri tərəfindən ləğv edildi", null, "CUSTOMER_CANCEL", reason);
+                from, BolOdeApplicationStatus.CANCELLED, "Müştəri tərəfindən ləğv edildi", null, "CUSTOMER_CANCEL", reason,
+                reasonCode == null ? null : reasonCode.name());
         notifyAdmins("Müştəri Böl ödə müraciətini ləğv etdi", saved.getDisplayId() + " · Səbəb: " + reason, saved.getId());
         log.info("[BOL_ODE] cancelled displayId={} userId={}", saved.getDisplayId(), userId);
         return toUserResponse(saved);
@@ -605,6 +607,7 @@ public class BolOdeApplicationService {
                         .declineReason(e.getDeclineReason())
                         .actionType(e.getActionType())
                         .reason(e.getReason())
+                        .reasonCode(e.getReasonCode())
                         .createdAt(e.getCreatedAt())
                         .build())
                 .toList();
@@ -636,6 +639,12 @@ public class BolOdeApplicationService {
 
     /** Counted in characters as the customer sees them, so an emoji is not two. Too long is refused, never cut. */
     public static final String LEGACY_CANCEL_REASON = "Müştəri tətbiqdən ləğv etdi";
+
+    static String resolveCancelReason(BolOdeCancelReason code, String raw) {
+        if (code != null && code != BolOdeCancelReason.OTHER) return code.getText();
+        // The no-text fallback below is only for apps that know neither field.
+        return normalizeCancelReason(code == BolOdeCancelReason.OTHER && raw == null ? "" : raw);
+    }
 
     public static String normalizeCancelReason(String raw) {
         // shortcut: no body = shipped iOS (BolOdeEndpoint .cancel sends none); drop once iOS sends a reason.
@@ -744,9 +753,16 @@ public class BolOdeApplicationService {
     private void recordEvent(Long applicationId, String actorType, Long actorUserId,
                              BolOdeApplicationStatus from, BolOdeApplicationStatus to,
                              String message, String declineReason, String actionType, String reason) {
+        recordEvent(applicationId, actorType, actorUserId, from, to, message, declineReason, actionType, reason, null);
+    }
+
+    private void recordEvent(Long applicationId, String actorType, Long actorUserId,
+                             BolOdeApplicationStatus from, BolOdeApplicationStatus to,
+                             String message, String declineReason, String actionType, String reason, String reasonCode) {
         BolOdeApplicationEvent e = new BolOdeApplicationEvent();
         e.setActionType(actionType);
         e.setReason(reason);
+        e.setReasonCode(reasonCode);
         e.setApplicationId(applicationId);
         e.setActorType(actorType);
         e.setActorUserId(actorUserId);
