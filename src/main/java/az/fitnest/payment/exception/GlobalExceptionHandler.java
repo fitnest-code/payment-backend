@@ -17,6 +17,7 @@ import java.time.OffsetDateTime;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -92,6 +93,19 @@ public class GlobalExceptionHandler {
                 .build();
 
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ApiResponse.error(apiError));
+    }
+
+    /** A path or query value of the wrong type (page=abc, dateFrom=22.12.2026) is the caller's mistake. */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResponse<Void>> handleTypeMismatch(MethodArgumentTypeMismatchException ex, WebRequest request) {
+        ApiError apiError = ApiError.builder()
+                .code("INVALID_PARAMETER")
+                .message("Yanlış parametr: " + ex.getName())
+                .status(HttpStatus.BAD_REQUEST.value())
+                .path(request.getDescription(false).replace("uri=", ""))
+                .timestamp(OffsetDateTime.now())
+                .build();
+        return ResponseEntity.badRequest().body(ApiResponse.error(apiError));
     }
 
     @ExceptionHandler(RuntimeException.class)

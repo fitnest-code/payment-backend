@@ -144,6 +144,23 @@ class BnplMyApplicationsServiceTest {
     }
 
     @Test
+    void detail_refusedAtSubmit_isFailedNotWaiting() {
+        Payment p = new Payment();
+        p.setId(6L);
+        p.setCode("INIT");
+        p.setStatus("FAILED");
+        when(payments.findByTransactionIdAndUserIdAndProvider("REF2", 7L, "ABB_BNPL")).thenReturn(java.util.Optional.of(p));
+        when(integration.toStatusResponse(p, az.fitnest.payment.model.enums.BnplOrderStatus.FAILED)).thenReturn(
+                BnplStatusResponse.builder().abbStatus("FAILED").terminal(true).bankAppUrl("abb://x").build());
+        when(events.findByPaymentIdOrderByCreatedAtAscIdAsc(6L)).thenReturn(List.of(ev(AbbBnplStatusEvent.CREATED, "INIT", 0, null)));
+
+        BnplStatusResponse r = service.abbDetail(7L, "REF2");
+        assertEquals("FAILED", r.getAbbStatus());
+        assertNull(r.getBankAppUrl());
+        assertEquals(List.of("INIT", "FAILED"), statuses(r.getHistory()));
+    }
+
+    @Test
     void callbackTime_isUsedOnlyWhenBelievable() {
         Payment p = new Payment();
         p.setCreatedDate(LocalDateTime.now().minusHours(1));

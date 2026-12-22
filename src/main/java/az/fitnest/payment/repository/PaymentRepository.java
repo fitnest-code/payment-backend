@@ -23,17 +23,19 @@ public interface PaymentRepository extends JpaRepository<Payment, Long>,
     /**
      * The customer's ABB BNPL orders and Böl ödə applications as one list, newest first, in one round trip.
      * Columns: provider, id, created_at, status, amount, currency, bank_response, package_name, duration_months.
+     * An order ABB refused at submit keeps code INIT with status FAILED: it is over, so it reads as FAILED.
      * Uses idx_payments_user_created and idx_bol_ode_user_status; a user has a handful of rows.
      */
     @Query(value = """
             SELECT provider, id, created_at, status, amount, currency, meta, package_name, months FROM (
-                SELECT 'ABB_BNPL' AS provider, p.transaction_id AS id, p.created_date AS created_at, p.code AS status,
+                SELECT 'ABB_BNPL' AS provider, p.transaction_id AS id, p.created_date AS created_at,
+                       CASE WHEN p.status = 'FAILED' AND p.code IN ('INIT', 'IN_PROGRESS') THEN 'FAILED' ELSE p.code END AS status,
                        p.amount AS amount, p.currency AS currency, p.bank_response AS meta,
                        CAST(NULL AS varchar) AS package_name, CAST(NULL AS integer) AS months, p.id AS sort_id
                 FROM payments p
                 WHERE p.user_id = :userId AND p.provider = 'ABB_BNPL'
                   AND p.created_date >= :fromAt AND p.created_date < :toAt
-                  AND (:anyStatus OR p.code IN (:statuses))
+                  AND (:anyStatus OR CASE WHEN p.status = 'FAILED' AND p.code IN ('INIT', 'IN_PROGRESS') THEN 'FAILED' ELSE p.code END IN (:statuses))
                 UNION ALL
                 SELECT 'KAPITAL_BOL_ODE', CAST(b.id AS varchar), b.created_at, b.status,
                        CAST(b.final_amount AS double precision), 'AZN', CAST(NULL AS text),

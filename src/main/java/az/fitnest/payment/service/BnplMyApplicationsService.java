@@ -86,11 +86,22 @@ public class BnplMyApplicationsService {
             throw new BnplPaymentException("BNPL_ORDER_NOT_FOUND", "BNPL sifarişi tapılmadı",
                     HttpStatus.NOT_FOUND, false, null);
         }
-        BnplStatusResponse response = bnplIntegrationService.toStatusResponse(payment, null);
+        // Refused by ABB at submit: code stays INIT, but nothing is waiting in ABB Mobile (same rule as the list).
+        BnplOrderStatus status = BnplOrderStatus.from(payment.getCode());
+        boolean refused = BnplPaymentStore.STATUS_FAILED.equals(payment.getStatus())
+                && status != null && !status.isTerminal();
+        BnplStatusResponse response = bnplIntegrationService.toStatusResponse(payment,
+                refused ? BnplOrderStatus.FAILED : status);
         if (response.isTerminal()) {
             response.setBankAppUrl(null);
         }
-        response.setHistory(toHistory(eventRepository.findByPaymentIdOrderByCreatedAtAscIdAsc(payment.getId())));
+        List<BnplHistoryItem> history = toHistory(
+                eventRepository.findByPaymentIdOrderByCreatedAtAscIdAsc(payment.getId()));
+        if (refused && !history.isEmpty()) {
+            // The refusal is the reply to the submit call, so it has no event of its own.
+            history.add(new BnplHistoryItem(BnplOrderStatus.FAILED.name(), history.getLast().occurredAt(), null));
+        }
+        response.setHistory(history);
         return response;
     }
 
