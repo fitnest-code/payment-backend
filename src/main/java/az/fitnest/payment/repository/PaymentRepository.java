@@ -18,6 +18,42 @@ public interface PaymentRepository extends JpaRepository<Payment, Long>,
 
     Optional<Payment> findByTransactionId(String transactionId);
 
+    Optional<Payment> findByTransactionIdAndUserIdAndProvider(String transactionId, Long userId, String provider);
+
+    /**
+     * The customer's ABB BNPL orders and Böl ödə applications as one list, newest first, in one round trip.
+     * Columns: provider, id, created_at, status, amount, currency, bank_response, package_name, duration_months.
+     * Uses idx_payments_user_created and idx_bol_ode_user_status; a user has a handful of rows.
+     */
+    @Query(value = """
+            SELECT provider, id, created_at, status, amount, currency, meta, package_name, months FROM (
+                SELECT 'ABB_BNPL' AS provider, p.transaction_id AS id, p.created_date AS created_at, p.code AS status,
+                       p.amount AS amount, p.currency AS currency, p.bank_response AS meta,
+                       CAST(NULL AS varchar) AS package_name, CAST(NULL AS integer) AS months, p.id AS sort_id
+                FROM payments p
+                WHERE p.user_id = :userId AND p.provider = 'ABB_BNPL'
+                  AND p.created_date >= :fromAt AND p.created_date < :toAt
+                  AND (:anyStatus OR p.code IN (:statuses))
+                UNION ALL
+                SELECT 'KAPITAL_BOL_ODE', CAST(b.id AS varchar), b.created_at, b.status,
+                       CAST(b.final_amount AS double precision), 'AZN', CAST(NULL AS text),
+                       b.package_name, b.duration_months, b.id
+                FROM bol_ode_applications b
+                WHERE b.user_id = :userId
+                  AND b.created_at >= :fromAt AND b.created_at < :toAt
+                  AND (:anyStatus OR b.status IN (:statuses))
+            ) x
+            ORDER BY created_at DESC, sort_id DESC
+            LIMIT :limit OFFSET :offset
+            """, nativeQuery = true)
+    List<Object[]> findMyBnplApplications(@Param("userId") Long userId,
+                                          @Param("fromAt") java.time.Instant fromAt,
+                                          @Param("toAt") java.time.Instant toAt,
+                                          @Param("anyStatus") boolean anyStatus,
+                                          @Param("statuses") java.util.Collection<String> statuses,
+                                          @Param("limit") int limit,
+                                          @Param("offset") long offset);
+
     /** Kapital bank order id lookup (payments.order_id holds the FitNest id for KAPITAL). */
     Optional<Payment> findByProviderOrderId(String providerOrderId);
 

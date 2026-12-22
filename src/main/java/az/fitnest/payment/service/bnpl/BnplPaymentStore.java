@@ -134,6 +134,7 @@ public class BnplPaymentStore {
                                  String phone,
                                  Integer term,
                                  String productName,
+                                 Integer planMonths,
                                  BigDecimal coinsUsed) {
         Payment payment = new Payment();
         payment.setUserId(userId);
@@ -148,7 +149,7 @@ public class BnplPaymentStore {
         payment.setAutoPaymentEnabled(false);
         payment.setCoinsUsed(coinsUsed != null ? coinsUsed : BigDecimal.ZERO);
         payment.setCode(BnplOrderStatus.INIT.name());
-        payment.setBankResponse(writeMeta(fin, phone, term, productName, 0, null, BigDecimal.ZERO));
+        payment.setBankResponse(writeMeta(fin, phone, term, productName, planMonths, 0, null, BigDecimal.ZERO));
         return paymentRepository.save(payment);
     }
 
@@ -359,17 +360,24 @@ public class BnplPaymentStore {
      * @param phone       masked phone (PII is not stored in full)
      * @param packageName plan name without the " - option 7" part that only the bank needs
      */
-    public record Meta(String packageName, Integer term, String phone, int partialReverseCount, BigDecimal reversedAmount) {
+    public record Meta(String packageName, Integer term, String phone, int partialReverseCount, BigDecimal reversedAmount,
+                       Integer planMonths) {
     }
 
     public Meta readMetaOf(Payment payment) {
-        Map<String, Object> meta = readMeta(payment.getBankResponse());
+        return parseMeta(payment.getBankResponse());
+    }
+
+    /** Same as {@link #readMetaOf} for a bank_response value read without its entity. */
+    public Meta parseMeta(String bankResponse) {
+        Map<String, Object> meta = readMeta(bankResponse);
         return new Meta(
                 meta.get("productName") instanceof String name ? name.replaceFirst(" - option \\d+$", "") : null,
                 meta.get("term") instanceof Number n ? n.intValue() : null,
                 meta.get("phone") instanceof String phone ? phone : null,
                 meta.get("partialReverseCount") instanceof Number n ? n.intValue() : 0,
-                toAmount(meta.get("reversedAmount")));
+                toAmount(meta.get("reversedAmount")),
+                meta.get("planMonths") instanceof Number n ? n.intValue() : null);
     }
 
     private static BigDecimal toAmount(Object value) {
@@ -418,7 +426,7 @@ public class BnplPaymentStore {
         }
     }
 
-    private String writeMeta(String fin, String phone, Integer term, String productName,
+    private String writeMeta(String fin, String phone, Integer term, String productName, Integer planMonths,
                              Integer partialReverseCount, String abbStatus, BigDecimal reversedAmount) {
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("fin", maskFin(fin));
@@ -426,6 +434,7 @@ public class BnplPaymentStore {
         meta.put("phone", maskPhone(phone));
         meta.put("term", term);
         meta.put("productName", productName);
+        meta.put("planMonths", planMonths);
         meta.put("partialReverseCount", partialReverseCount != null ? partialReverseCount : 0);
         meta.put("reversedAmount", reversedAmount != null ? reversedAmount : BigDecimal.ZERO);
         if (abbStatus != null) {

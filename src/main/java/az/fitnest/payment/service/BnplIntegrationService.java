@@ -157,6 +157,7 @@ public class BnplIntegrationService {
                 phone,
                 request.getTerm(),
                 productName,
+                priceCurrency.durationMonths,
                 coins);
 
         history.record(payment, AbbBnplStatusEvent.CREATED, AbbBnplStatusEvent.SYSTEM, null,
@@ -386,7 +387,8 @@ public class BnplIntegrationService {
         if (next == BnplOrderStatus.COMPLETED && payload.getPartialReverseCount() != null
                 && payload.getPartialReverseCount() > 0) {
             applyPartialReversalMeta(update.payment(), payload.getPartialReverseCount(),
-                    payload.getPartialReverseAmount(), raw);
+                    payload.getPartialReverseAmount(), raw, BnplCallbackTime.parse(payload.getTimestamp(),
+                            update.payment()));
         }
 
         if (!update.changed()) {
@@ -395,7 +397,8 @@ public class BnplIntegrationService {
         }
 
         String previousPaymentStatus = update.previousPaymentStatus();
-        history.statusChanged(AbbBnplStatusEvent.CALLBACK, fromCode, previousPaymentStatus, update.payment());
+        history.statusChanged(AbbBnplStatusEvent.CALLBACK, fromCode, previousPaymentStatus, update.payment(),
+                BnplCallbackTime.parse(payload.getTimestamp(), update.payment()));
 
         if (next == BnplOrderStatus.COMPLETED && !BnplPaymentStore.STATUS_SUCCESS.equalsIgnoreCase(previousPaymentStatus)) {
             paymentSubscriptionService.assignFromPaymentDescription(update.payment(), false);
@@ -742,7 +745,8 @@ public class BnplIntegrationService {
         }
     }
 
-    private void applyPartialReversalMeta(Payment payment, int count, Double amount, String raw) {
+    private void applyPartialReversalMeta(Payment payment, int count, Double amount, String raw,
+                                          java.time.Instant occurredAt) {
         if (count <= paymentStore.readPartialReverseCount(payment)) {
             // Already recorded (our own partial reverse, or a repeated callback): adding it again
             // could reach the full amount and cancel a subscription that is still paid for.
@@ -752,8 +756,11 @@ public class BnplIntegrationService {
         BigDecimal cumulative = already.add(amount != null
                 ? BigDecimal.valueOf(amount)
                 : BigDecimal.ZERO);
-        paymentStore.recordPartialReversal(payment.getId(), count, cumulative,
+        Payment after = paymentStore.recordPartialReversal(payment.getId(), count, cumulative,
                 raw != null ? raw : "callback-partial");
+        history.record(after, AbbBnplStatusEvent.PARTIAL_REVERSE, AbbBnplStatusEvent.CALLBACK, null,
+                payment.getCode(), after.getCode(), payment.getStatus(), after.getStatus(),
+                amount != null ? BigDecimal.valueOf(amount) : null, null, occurredAt);
     }
 
     // ==================================================================== TERMS
@@ -980,7 +987,7 @@ public class BnplIntegrationService {
         return paymentStore.findByAbbOrderId(referenceOrAbbOrderId);
     }
 
-    private BnplStatusResponse toStatusResponse(Payment payment, BnplOrderStatus abbStatus) {
+    BnplStatusResponse toStatusResponse(Payment payment, BnplOrderStatus abbStatus) {
         BnplOrderStatus status = abbStatus != null
                 ? abbStatus
                 : BnplOrderStatus.from(payment.getCode());
@@ -988,9 +995,10 @@ public class BnplIntegrationService {
 
         BigDecimal total = BigDecimal.valueOf(payment.getAmount() != null ? payment.getAmount() : 0d)
                 .setScale(2, RoundingMode.HALF_UP);
-        BigDecimal reversed = paymentStore.readReversedAmount(payment).setScale(2, RoundingMode.HALF_UP);
+        BnplPaymentStore.Meta meta = paymentStore.readMetaOf(payment);
+        BigDecimal reversed = meta.reversedAmount().setScale(2, RoundingMode.HALF_UP);
         BigDecimal remaining = total.subtract(reversed).max(BigDecimal.ZERO);
-        int partialCount = paymentStore.readPartialReverseCount(payment);
+        int partialCount = meta.partialReverseCount();
 
         boolean completed = status == BnplOrderStatus.COMPLETED
                 || BnplPaymentStore.STATUS_SUCCESS.equalsIgnoreCase(payment.getStatus());
@@ -1006,7 +1014,7 @@ public class BnplIntegrationService {
                 .success(status != null && status.isSuccess())
                 .amount(payment.getAmount())
                 .currency(payment.getCurrency())
-                .term(paymentStore.readTerm(payment))
+                .term(meta.term())
                 .partialReverseCount(partialCount)
                 .reversedAmount(reversed.doubleValue())
                 .reversableAmount(remaining.doubleValue())
@@ -1014,7 +1022,8 @@ public class BnplIntegrationService {
                 .partialReverseAllowed(completed && remaining.signum() > 0)
                 .retryable(submitUnknown || (status != null && !status.isTerminal()))
                 .submitUnknown(submitUnknown)
-                .packageName(paymentStore.readPackageName(payment))
+                .packageName(meta.packageName())
+                .planDurationMonths(meta.planMonths())
                 .createdAt(payment.getCreatedDate() == null ? null
                         : payment.getCreatedDate().atZone(java.time.ZoneId.systemDefault()).toInstant())
                 .bankAppUrl(properties.getBankAppUrl())

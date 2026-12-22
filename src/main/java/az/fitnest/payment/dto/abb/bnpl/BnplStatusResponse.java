@@ -49,4 +49,8 @@ public class BnplStatusResponse {
 
     /** Opens the customer's BNPL page in the ABB app (link supplied by ABB). */
     private String bankAppUrl;
+    /** Package length in months (3/6/12); unknown for orders made before it was stored. */
+    private Integer planDurationMonths;
+    /** Only on the customer detail endpoint, oldest first. */
+    private java.util.List<BnplHistoryItem> history;
 }
