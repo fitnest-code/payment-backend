@@ -14,6 +14,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.TransactionException;
@@ -26,10 +27,14 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class PaymentEventListenerTest {
+
+    @Mock
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @Mock
     private UserCardRepository userCardRepository;
@@ -66,6 +71,7 @@ class PaymentEventListenerTest {
             }
         };
         paymentEventListener = new PaymentEventListener(
+                jdbcTemplate,
                 userCardRepository,
                 paymentRepository,
                 coinTransactionRepository,
@@ -133,6 +139,12 @@ class PaymentEventListenerTest {
 
         paymentEventListener.consumeUserEvent(event);
 
+        // Linked rows (refunds, bank callbacks, Böl ödə) are found through the payments, so they must go first.
+        InOrder order = inOrder(jdbcTemplate, paymentRepository);
+        order.verify(jdbcTemplate).update(startsWith("DELETE FROM payment_refunds"), eq(200L));
+        order.verify(jdbcTemplate).update(startsWith("DELETE FROM bol_ode_application_events"), eq(200L));
+        order.verify(jdbcTemplate).update(startsWith("DELETE FROM bol_ode_applications"), eq(200L));
+        order.verify(paymentRepository).deleteByUserId(200L);
         verify(userCardRepository, times(1)).deleteByUserId(200L);
         verify(paymentRepository, times(1)).deleteByUserId(200L);
         verify(coinTransactionRepository, times(1)).deleteByUserId(200L);
