@@ -27,6 +27,9 @@ class PaymentControllerTest {
     private EpointIntegrationService integrationService;
 
     @Mock
+    private az.fitnest.payment.service.PaymentOwnerGuard ownerGuard;
+
+    @Mock
     private EpointProperties properties;
 
     @InjectMocks

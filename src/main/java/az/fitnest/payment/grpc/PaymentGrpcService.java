@@ -364,7 +364,7 @@ public class PaymentGrpcService extends PaymentServiceGrpc.PaymentServiceImplBas
                     .setMessage(r.message() != null ? r.message() : "")
                     .build());
             responseObserver.onCompleted();
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | az.fitnest.payment.exception.ResourceNotFoundException e) {
             responseObserver.onError(io.grpc.Status.INVALID_ARGUMENT
                     .withDescription(e.getMessage()).asRuntimeException());
         }

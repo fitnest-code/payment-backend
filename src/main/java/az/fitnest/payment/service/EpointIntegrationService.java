@@ -114,6 +114,7 @@ public class EpointIntegrationService {
     private final PaymentOutboxService paymentOutboxService;
     private final az.fitnest.payment.service.checkout.SubscriptionCheckoutService subscriptionCheckoutService;
     private final PaymentRefundRecorder refundRecorder;
+    private final PaymentOwnerGuard ownerGuard;
 
     public EpointResponse initiatePayment(EpointPaymentRequest request, Long userId) {
         log.info("[PaymentInit] (SERVICE ENTRY) userId={}, orderId={}, amount={}, currency={}, description={}, otherAttr={}, publicKey={}",
@@ -335,6 +336,7 @@ public class EpointIntegrationService {
         }
 
         validatePaymentRequest(quote.chargeAmountAzn(), quote.currency());
+        ownerGuard.requireOwnCard(userId, cardId);
         String redisKey = "payment:order:" + orderId;
         redisTemplate.opsForHash().put(redisKey, "packageId", String.valueOf(packageId));
         redisTemplate.opsForHash().put(redisKey, "optionId", String.valueOf(optionId));
@@ -373,6 +375,7 @@ public class EpointIntegrationService {
             throw new IllegalArgumentException("cardId required for saved-card pre-priced payment");
         }
         validatePaymentRequest(amount, currency);
+        ownerGuard.requireOwnCard(userId, cardId);
 
         log.info("[PayWithCard][PrePriced] userId={}, orderId={}, amount={}", userId, orderId, amount);
         EpointExecutePayRequest epointRequest = EpointExecutePayRequest.builder()

@@ -1,6 +1,9 @@
 package az.fitnest.payment.controller;
 
 import az.fitnest.payment.service.EpointIntegrationService;
+import az.fitnest.payment.service.PaymentOwnerGuard;
+import az.fitnest.payment.exception.ResourceNotFoundException;
+import az.fitnest.payment.util.UserContext;
 import az.fitnest.payment.client.SubscriptionPackageGrpcClient;
 import az.fitnest.payment.dto.common.ApiResponse;
 import az.fitnest.payment.dto.common.ApiError;
@@ -35,6 +38,7 @@ public class PaymentController {
     private final EpointIntegrationService integrationService;
     private final StringRedisTemplate redisTemplate;
     private final SubscriptionPackageGrpcClient subscriptionPackageGrpcClient;
+    private final PaymentOwnerGuard ownerGuard;
 
     @Operation(summary = "Geri çağırışı emal edin", description = "Epoint-dən ödəniş nəticələrini qəbul edir.")
     @PostMapping(value = {"/payment/result", "/payment/callback", "/payment/epoint/callback", "/epoint/result"})
@@ -289,6 +293,8 @@ public class PaymentController {
             }
 
             return ResponseEntity.ok(ApiResponse.success(response));
+        } catch (ResourceNotFoundException e) {
+            throw e;
         } catch (Exception e) {
             log.error("[WithCard] (ERROR) Exception occurred: {}", e.getMessage(), e);
             ApiError apiError = ApiError.builder()
@@ -366,6 +372,7 @@ public class PaymentController {
     @RequestMapping(value = "/epoint/get-status", method = {RequestMethod.GET, RequestMethod.POST})
     public ResponseEntity<EpointResponse> getStatusByTransactionId(@RequestParam("transactionId") String transactionId) {
         log.info("[Status] GET /epoint/get-status?transactionId={}", transactionId);
+        ownerGuard.requireOwnPayment(UserContext.getCurrentUserId(), transactionId);
         return ResponseEntity.ok(integrationService.getStatus(transactionId));
     }
 
@@ -373,6 +380,7 @@ public class PaymentController {
     @GetMapping("/payment/payment/status/{orderId}")
     public ResponseEntity<EpointResponse> getPaymentStatus(@PathVariable("orderId") String orderId) {
         log.info("[Status] GET /payment/payment/status/{}", orderId);
+        ownerGuard.requireOwnPayment(UserContext.getCurrentUserId(), orderId);
         return ResponseEntity.ok(integrationService.getStatus(orderId));
     }
 

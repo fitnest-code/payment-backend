@@ -10,6 +10,7 @@ import az.fitnest.payment.dto.kapital.KapitalRefundResponse;
 import az.fitnest.payment.dto.kapital.KapitalStatusResponse;
 import az.fitnest.payment.exception.KapitalMaintenanceException;
 import az.fitnest.payment.service.KapitalIntegrationService;
+import az.fitnest.payment.service.PaymentOwnerGuard;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -36,6 +37,7 @@ public class KapitalPaymentController {
     private final KapitalIntegrationService kapitalIntegrationService;
     private final KapitalProperties kapitalProperties;
     private final SubscriptionPackageGrpcClient subscriptionPackageGrpcClient;
+    private final PaymentOwnerGuard ownerGuard;
 
     private void checkMaintenance(String endpoint) {
         if (kapitalProperties.isMaintenanceMode()) {
@@ -122,6 +124,7 @@ public class KapitalPaymentController {
     @GetMapping("/payment/kapital/status/{providerOrderId}")
     public ResponseEntity<KapitalStatusResponse> getStatus(@PathVariable String providerOrderId) {
         checkMaintenance("/status");
+        ownerGuard.requireOwnPayment(az.fitnest.payment.util.UserContext.getCurrentUserId(), providerOrderId);
         return ResponseEntity.ok(kapitalIntegrationService.checkPaymentStatus(providerOrderId));
     }
 

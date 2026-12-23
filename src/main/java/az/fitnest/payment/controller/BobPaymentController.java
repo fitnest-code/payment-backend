@@ -6,6 +6,7 @@ import az.fitnest.payment.dto.bob.*;
 import az.fitnest.payment.exception.BobMaintenanceException;
 import az.fitnest.payment.model.entity.UserCard;
 import az.fitnest.payment.service.BobIntegrationService;
+import az.fitnest.payment.service.PaymentOwnerGuard;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +31,7 @@ public class BobPaymentController {
     private final BobIntegrationService bobIntegrationService;
     private final BobProperties bobProperties;
     private final SubscriptionPackageGrpcClient subscriptionPackageGrpcClient;
+    private final PaymentOwnerGuard ownerGuard;
 
     private static final String MAINTENANCE_MESSAGE =
             "Hazırda Bank of Baku ödəniş sistemində texniki işlər aparılır. Xidmət tezliklə istifadəyə veriləcək";
@@ -157,6 +159,7 @@ public class BobPaymentController {
     @GetMapping("/payment/bob/status/{orderId}")
     public ResponseEntity<BobOrderStatusResponse> getOrderStatus(@PathVariable String orderId) {
         checkMaintenance("/status");
+        ownerGuard.requireOwnPayment(az.fitnest.payment.util.UserContext.getCurrentUserId(), orderId);
         BobOrderStatusResponse response = bobIntegrationService.checkPaymentStatus(orderId);
         return ResponseEntity.ok(response);
     }
