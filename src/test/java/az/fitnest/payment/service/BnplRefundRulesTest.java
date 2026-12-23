@@ -153,6 +153,28 @@ class BnplRefundRulesTest {
     }
 
     @Test
+    void campaignPriceDisablesCoinsEvenWhenRequested() {
+        BnplAbbSubmitResponse accepted = new BnplAbbSubmitResponse();
+        accepted.setOrderId(99L);
+        accepted.setStatus("INIT");
+        when(abb.submitOrder(any())).thenReturn(accepted);
+        when(payments.save(any())).thenAnswer(call -> {
+            Payment saved = call.getArgument(0);
+            saved.setId(5L);
+            when(payments.findByIdForUpdate(5L)).thenReturn(Optional.of(saved));
+            return saved;
+        });
+        stubPackage(12, subscription("ACTIVE", 0));
+        BnplInitRequest request = request();
+        request.setIsCoinUsed(true);
+        request.setCoinsToUse(new BigDecimal("50"));
+
+        assertEquals(150d, service.initiate(7L, request).getAmount());
+
+        verify(abb).submitOrder(argThat(order -> order.getPrice().doubleValue() == 150d));
+    }
+
+    @Test
     void openOrderPrefersTheOneAbbKnows() {
         Payment duplicate = new Payment();
         duplicate.setStatus("SUBMIT_UNKNOWN");
