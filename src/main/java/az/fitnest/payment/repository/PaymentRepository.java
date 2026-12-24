@@ -88,6 +88,9 @@ public interface PaymentRepository extends JpaRepository<Payment, Long>,
 
     List<Payment> findAllByUserId(Long userId);
 
+    Optional<Payment> findFirstByUserIdAndProviderAndStatusAndAutoPaymentEnabledTrueAndCardIdIsNotNullOrderByCreatedDateDesc(
+            Long userId, String provider, String status);
+
     /**
      * Admin payment history, newest first. Hides a WIDGET_PAYMENT row when the same user has a
      * provider-specific payment for the same amount within 5 minutes (same rule as

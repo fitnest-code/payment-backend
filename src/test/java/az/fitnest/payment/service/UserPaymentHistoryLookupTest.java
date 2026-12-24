@@ -4,6 +4,7 @@ import az.fitnest.payment.client.UserGrpcClient;
 import az.fitnest.payment.dto.common.PaymentResponse;
 import az.fitnest.payment.exception.ResourceNotFoundException;
 import az.fitnest.payment.model.entity.Payment;
+import az.fitnest.payment.model.entity.UserCard;
 import az.fitnest.payment.repository.PaymentRepository;
 import az.fitnest.payment.repository.UserCardRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -59,6 +60,24 @@ class UserPaymentHistoryLookupTest {
         lenient().when(paymentRepository.findByOrderId(anyString())).thenReturn(Optional.empty());
         lenient().when(paymentRepository.findByTransactionId(anyString())).thenReturn(Optional.empty());
         lenient().when(paymentRepository.findByTransactionIdIn(anyCollection())).thenReturn(List.of());
+    }
+
+    @Test
+    void renewalStartsWithTheCardLastRenewedAndSkipsBankOfBaku() {
+        when(userCardRepository.findAllByUserId(27L)).thenReturn(List.of(
+                card("3e633345-d5f7-4aa6-9e78-4915b6e4236a"), card("ce000000001"), card("ce000000002")));
+        Payment last = new Payment();
+        last.setCardId("ce000000002");
+        when(paymentRepository
+                .findFirstByUserIdAndProviderAndStatusAndAutoPaymentEnabledTrueAndCardIdIsNotNullOrderByCreatedDateDesc(
+                        27L, "EPOINT", "SUCCESS")).thenReturn(Optional.of(last));
+
+        assertEquals(List.of("ce000000002", "ce000000001"),
+                userPaymentService.getRenewalCards(27L).stream().map(c -> c.cardId()).toList());
+    }
+
+    private static UserCard card(String cardId) {
+        return UserCard.builder().userId(27L).cardId(cardId).cardMask("1234").brand("VISA").build();
     }
 
     @Test

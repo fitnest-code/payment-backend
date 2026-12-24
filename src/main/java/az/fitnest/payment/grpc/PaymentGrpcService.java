@@ -482,7 +482,7 @@ public class PaymentGrpcService extends PaymentServiceGrpc.PaymentServiceImplBas
     public void getUserCards(GetUserCardsRequest request, StreamObserver<GetUserCardsResponse> responseObserver) {
         log.info("Received gRPC GetUserCards request for userId: {}", request.getUserId());
         try {
-            var cards = userPaymentService.getUserCards(request.getUserId());
+            var cards = userPaymentService.getRenewalCards(request.getUserId());
             GetUserCardsResponse.Builder responseBuilder = GetUserCardsResponse.newBuilder();
             for (var card : cards) {
                 responseBuilder.addCards(UserCardDto.newBuilder()

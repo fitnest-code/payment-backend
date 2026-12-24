@@ -25,6 +25,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.PageImpl;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.stream.Collectors;
@@ -61,6 +62,22 @@ public class UserPaymentService {
         return cards.stream()
                 .map(this::mapToCardResponse)
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * Cards the nightly renewal may charge; it takes the first one. Renewals run through Epoint, so cards saved by
+     * Bank of Baku are left out, and the card of the customer's last renewing payment comes first.
+     */
+    public List<UserCardResponse> getRenewalCards(Long userId) {
+        String lastCardId = paymentRepository
+                .findFirstByUserIdAndProviderAndStatusAndAutoPaymentEnabledTrueAndCardIdIsNotNullOrderByCreatedDateDesc(
+                        userId, "EPOINT", "SUCCESS")
+                .map(Payment::getCardId)
+                .orElse(null);
+        return getUserCards(userId).stream()
+                .filter(card -> !"Bank of Baku".equals(card.bank()))
+                .sorted(Comparator.comparing(card -> !card.cardId().equals(lastCardId)))
+                .toList();
     }
 
     @Transactional

@@ -218,8 +218,12 @@ public class EpointIntegrationService {
 
         EpointResponse response = epointService.executePay(request);
         Payment payment = saveDirectPayment(response, request.orderId(), request.amount(), request.currency(), userId, request.description(), request.autoPaymentEnabled());
-        if (payment != null && coinsUsed != null) {
-            payment.setCoinsUsed(coinsUsed);
+        if (payment != null) {
+            // The next renewal charges the card this one was paid with.
+            payment.setCardId(request.cardId());
+            if (coinsUsed != null) {
+                payment.setCoinsUsed(coinsUsed);
+            }
             payment = paymentRepository.save(payment);
         }
         if ("success".equalsIgnoreCase(response.status()) && payment != null) {
