@@ -119,10 +119,8 @@ public class BnplIntegrationService {
                     "Yeni abunəliyi yalnız hazırkı abunəliyin giriş limiti bitdikdən sonra ala bilərsən");
         }
         double originalAmount = priceCurrency.amount;
-        // Partial-payment rails (BNPL) never combine campaign pricing with FitCoin; without a campaign the v2 coin flow stays as-is.
-        boolean campaignPricing = priceCurrency.campaignId != null && !priceCurrency.campaignId.isBlank();
-        boolean useCoins = !campaignPricing && (Boolean.TRUE.equals(request.getIsCoinUsed())
-                || (request.getCoinsToUse() != null && request.getCoinsToUse().compareTo(BigDecimal.ZERO) > 0));
+        // Installment rails (ABB BNPL) must never apply FitCoin, regardless of campaign pricing.
+        boolean useCoins = false;
         var applied = coinCheckoutHelper.applyForSubscription(
                 userId,
                 request.getPackageId(),

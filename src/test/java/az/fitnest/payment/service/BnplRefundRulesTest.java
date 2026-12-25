@@ -47,6 +47,7 @@ class BnplRefundRulesTest {
     private final UserSubscriptionGrpcClient userSubscriptions = mock(UserSubscriptionGrpcClient.class);
     private final AbbBnplRestClient abb = mock(AbbBnplRestClient.class);
     private final PaymentRefundRecorder refunds = mock(PaymentRefundRecorder.class);
+    private final CoinCheckoutHelper coinCheckoutHelper = mock(CoinCheckoutHelper.class);
     private BnplPaymentStore store;
     private BnplIntegrationService service;
 
@@ -57,8 +58,13 @@ class BnplRefundRulesTest {
         when(events.save(any())).thenAnswer(call -> call.getArgument(0));
         store = new BnplPaymentStore(payments, events,
                 new ObjectMapper(), outbox, refunds);
+        when(coinCheckoutHelper.applyForSubscription(any(), any(), any(), any(Boolean.class), any(Double.class)))
+                .thenAnswer(call -> {
+                    double original = call.getArgument(4, Double.class);
+                    return new CoinCheckoutHelper.AppliedCheckout(BigDecimal.valueOf(original), original, BigDecimal.ZERO);
+                });
         service = new BnplIntegrationService(properties, abb, store, subscriptions, packages, null,
-                new ObjectMapper(), new CoinCheckoutHelper(null), userSubscriptions,
+                new ObjectMapper(), coinCheckoutHelper, userSubscriptions,
                 mock(az.fitnest.payment.service.bnpl.AbbBnplHistoryRecorder.class));
         payment.setId(1L);
         payment.setUserId(7L);
@@ -154,17 +160,8 @@ class BnplRefundRulesTest {
 
     @Test
     void campaignPriceDisablesCoinsEvenWhenRequested() {
-        BnplAbbSubmitResponse accepted = new BnplAbbSubmitResponse();
-        accepted.setOrderId(99L);
-        accepted.setStatus("INIT");
-        when(abb.submitOrder(any())).thenReturn(accepted);
-        when(payments.save(any())).thenAnswer(call -> {
-            Payment saved = call.getArgument(0);
-            saved.setId(5L);
-            when(payments.findByIdForUpdate(5L)).thenReturn(Optional.of(saved));
-            return saved;
-        });
-        stubPackage(12, subscription("ACTIVE", 0));
+        stubAcceptedSubmit();
+        stubPackage(12, "camp-1", subscription("ACTIVE", 0));
         BnplInitRequest request = request();
         request.setIsCoinUsed(true);
         request.setCoinsToUse(new BigDecimal("50"));
@@ -172,6 +169,26 @@ class BnplRefundRulesTest {
         assertEquals(150d, service.initiate(7L, request).getAmount());
 
         verify(abb).submitOrder(argThat(order -> order.getPrice().doubleValue() == 150d));
+    }
+
+    @Test
+    void bnplNeverAppliesFitCoin_campaignActive_coinRequested() {
+        assertBnplCoinsNeverApplied("camp-1", true);
+    }
+
+    @Test
+    void bnplNeverAppliesFitCoin_campaignActive_coinNotRequested() {
+        assertBnplCoinsNeverApplied("camp-1", false);
+    }
+
+    @Test
+    void bnplNeverAppliesFitCoin_noCampaign_coinRequested() {
+        assertBnplCoinsNeverApplied(null, true);
+    }
+
+    @Test
+    void bnplNeverAppliesFitCoin_noCampaign_coinNotRequested() {
+        assertBnplCoinsNeverApplied(null, false);
     }
 
     @Test
@@ -207,9 +224,46 @@ class BnplRefundRulesTest {
     }
 
     private void stubPackage(int months, ActiveSubscriptionResponse current) {
+        stubPackage(months, "camp-1", current);
+    }
+
+    private void stubPackage(int months, String campaignId, ActiveSubscriptionResponse current) {
         when(packages.getOptionPriceCurrency(1L, 2L, 7L)).thenReturn(
-                new SubscriptionPackageGrpcClient.OptionPriceCurrency(150d, "AZN", months, "camp-1"));
+                new SubscriptionPackageGrpcClient.OptionPriceCurrency(150d, "AZN", months, campaignId));
         when(userSubscriptions.getActiveSubscription(7L)).thenReturn(current);
+    }
+
+    private void stubAcceptedSubmit() {
+        BnplAbbSubmitResponse accepted = new BnplAbbSubmitResponse();
+        accepted.setOrderId(99L);
+        accepted.setStatus("INIT");
+        when(abb.submitOrder(any())).thenReturn(accepted);
+        when(payments.save(any())).thenAnswer(call -> {
+            Payment saved = call.getArgument(0);
+            saved.setId(5L);
+            when(payments.findByIdForUpdate(5L)).thenReturn(Optional.of(saved));
+            return saved;
+        });
+    }
+
+    private void assertBnplCoinsNeverApplied(String campaignId, boolean coinRequested) {
+        stubAcceptedSubmit();
+        stubPackage(12, campaignId, subscription("ACTIVE", 0));
+        BnplInitRequest req = request();
+        req.setIsCoinUsed(coinRequested);
+        req.setCoinsToUse(coinRequested ? new BigDecimal("50") : null);
+
+        double amount = service.initiate(7L, req).getAmount();
+
+        assertEquals(150d, amount);
+        verify(abb).submitOrder(argThat(order -> order.getPrice().doubleValue() == 150d));
+        // Installment rails must never apply FitCoin, regardless of campaign/coin request.
+        verify(coinCheckoutHelper).applyForSubscription(
+                org.mockito.ArgumentMatchers.eq(7L),
+                org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.eq(2L),
+                org.mockito.ArgumentMatchers.eq(false),
+                org.mockito.ArgumentMatchers.eq(150d));
     }
 
     private BnplInitRequest request() {
